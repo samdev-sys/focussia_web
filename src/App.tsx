@@ -3,7 +3,7 @@ import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-
 import { Toaster } from 'sileo';
 import Dashboard from './dashboard';
 import AuthPanel, { ResetPasswordGate } from './Auth';
-import LandingPage from './components/LandingPage';
+
 import OnboardingWizardV2 from './components/OnboardingWizardV2';
 import PostOnboardingHub from './components/PostOnboardingHub';
 import MobileOrientationPrompt from './components/MobileOrientationPrompt';
@@ -116,13 +116,21 @@ function AppContent() {
   const navigate = useNavigate();
   const { isAuthenticated, setAuth, logout } = useAuthStore();
   // Tri-estado: null = aún sin confirmar (evita redirigir a /onboarding por
-  // defecto antes de que responda onboarding_status; el fallo se veía como
-  // "iniciar sesión cae en el onboarding estando completo").
+  // defecto antes de que responda onboarding_status). Si la consulta falla,
+  // usamos el último estado conocido para no mandar a un usuario existente al
+  // onboarding ni a un usuario nuevo al dashboard.
   const [onboardingComplete, setOnboardingComplete] = useState<boolean | null>(null);
+  const markOnboardingComplete = (value: boolean) => {
+    setOnboardingComplete(value);
+    try { localStorage.setItem('focusia_onboarding_complete', value ? '1' : '0'); } catch {}
+  };
+  const fallbackOnboardingComplete = () => {
+    try { return localStorage.getItem('focusia_onboarding_complete') === '1'; } catch { return false; }
+  };
   const [inHub, setInHub] = useState(false);
   const [checking, setChecking] = useState(true);
   const [userName, setUserName] = useState('');
-  const [authMode, setAuthMode] = useState<'landing' | 'login' | 'register'>('landing');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [resetToken, setResetToken] = useState<string | null>(() => {
     try {
       return new URLSearchParams(window.location.search).get('token');
@@ -144,10 +152,11 @@ function AppContent() {
         setUserName(user.username || '');
         try {
           const status = await onboardingV2Service.getStatus();
-          setOnboardingComplete(status.onboarding_completado);
+          markOnboardingComplete(status.onboarding_completado);
         } catch {
-          // Si no se puede determinar el estado, asumir completado para usuarios existentes
-          setOnboardingComplete(true);
+          // Si no se puede determinar, usa el último estado conocido; por defecto
+          // no completado para no saltar el onboarding de un usuario nuevo.
+          markOnboardingComplete(fallbackOnboardingComplete());
         }
       })
       .catch(() => {
@@ -163,20 +172,19 @@ function AppContent() {
     setOnboardingComplete(null);
     try {
       const status = await onboardingV2Service.getStatus();
-      setOnboardingComplete(status.onboarding_completado);
+      markOnboardingComplete(status.onboarding_completado);
     } catch {
-      // Si no se puede determinar, asumir completado para no bloquear usuarios existentes
-      setOnboardingComplete(true);
+      markOnboardingComplete(fallbackOnboardingComplete());
     }
   };
 
   const handleRegister = () => {
     setAuth('session');
-    setOnboardingComplete(false);
+    markOnboardingComplete(false);
   };
 
   const handleOnboardingComplete = () => {
-    setOnboardingComplete(true);
+    markOnboardingComplete(true);
     setInHub(true);
     navigate('/hub', { replace: true });
   };
@@ -196,6 +204,7 @@ function AppContent() {
     authService.logout().catch(() => {});
     logout();
     setOnboardingComplete(null);
+    try { localStorage.removeItem('focusia_onboarding_complete'); } catch {}
   };
 
   return (
@@ -213,11 +222,7 @@ function AppContent() {
           setAuthMode('login');
         }} />
       ) : !isAuthenticated ? (
-        authMode === 'landing' ? (
-          <LandingPage onEntrar={() => setAuthMode('login')} onCrearCuenta={() => setAuthMode('register')} />
-        ) : (
-          <AuthPanel key={authMode} initialMode={authMode === 'register' ? 'register' : 'login'} onLogin={handleLogin} onRegister={handleRegister} />
-        )
+        <AuthPanel key={authMode} initialMode={authMode === 'register' ? 'register' : 'login'} onLogin={handleLogin} onRegister={handleRegister} />
       ) : (
         <Routes>
           <Route path="/" element={

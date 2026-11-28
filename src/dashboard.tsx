@@ -963,7 +963,10 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout, onBackToHub, onShowOnbo
         if (!mounted || !p) return;
         const serverXP = Math.max(0, Number(p.xp) || 0);
         setXpStats((prev) => {
-          if (serverXP <= prev.totalXP) return prev;
+          // El backend es la fuente de verdad del XP. Antes solo se aplicaba
+          // cuando serverXP > local, lo que permitía que un usuario nuevo
+          // "heredara" el XP de otro usuario del mismo navegador guardado en
+          // localStorage (barra avanzada al crear la cuenta).
           const levelInfo = getLevelFromXP(serverXP);
           const next = { ...prev, totalXP: serverXP, level: levelInfo.level };
           xpStatsRef.current = next;

@@ -240,6 +240,18 @@ export interface FacturaData {
 
 const SESSION_KEY = 'focusia_session';
 
+// El progreso local (XP y premios ya otorgados) se guarda en localStorage sin
+// prefijo de usuario. Si en el mismo navegador se cambia de cuenta, esos datos
+// "heredan" el avance del usuario anterior (barra de nivel avanzada al crear
+// una cuenta nueva). Limpiarlos al autenticar evita la fuga entre cuentas; el
+// backend vuelve a hidratar el XP real con /api/gamification/profile/.
+export const clearLocalProgress = () => {
+  try {
+    localStorage.removeItem('focusia_xp_stats');
+    localStorage.removeItem('focusia_xp_awarded');
+  } catch {}
+};
+
 export const authService = {
   hasSession: (): boolean => {
     try {
@@ -257,6 +269,7 @@ export const authService = {
   login: async (username: string, password: string) => {
     const response = await api.post('/api/token/', { username, password });
     tokenStore.setAll(response.data?.access, response.data?.refresh);
+    clearLocalProgress();
     authService.markSession(true);
     return response.data;
   },
@@ -269,6 +282,7 @@ export const authService = {
   register: async (username: string, email: string, password: string) => {
     const response = await api.post('/api/users/', { username, email, password });
     tokenStore.setAll(response.data?.access, response.data?.refresh);
+    clearLocalProgress();
     authService.markSession(true);
     return response.data;
   },
@@ -291,6 +305,7 @@ export const authService = {
   googleLogin: async (idToken: string) => {
     const response = await api.post('/api/auth/google/', { id_token: idToken });
     tokenStore.setAll(response.data?.access, response.data?.refresh);
+    clearLocalProgress();
     authService.markSession(true);
     return response.data;
   },
@@ -298,6 +313,7 @@ export const authService = {
   microsoftLogin: async (accessToken: string) => {
     const response = await api.post('/api/auth/microsoft/', { access_token: accessToken });
     tokenStore.setAll(response.data?.access, response.data?.refresh);
+    clearLocalProgress();
     authService.markSession(true);
     return response.data;
   },

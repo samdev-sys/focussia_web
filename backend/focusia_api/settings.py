@@ -170,7 +170,17 @@ STATIC_URL = '/static/'
 STATIC_ROOT = Path(os.environ.get('STATIC_ROOT') or (BASE_DIR / 'staticfiles'))
 
 # ── Email (vacío = consola en desarrollo) ──
-EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend' if os.environ.get('EMAIL_HOST') else 'django.core.mail.backends.console.EmailBackend'
+# Railway bloquea el SMTP saliente en planes Free/Trial/Hobby, así que en
+# producción se usa la API HTTPS de Resend cuando está configurada. SMTP se
+# conserva como opción para despliegues propios con egress permitido.
+RESEND_API_KEY = os.environ.get('RESEND_API_KEY', '')
+RESEND_API_URL = os.environ.get('RESEND_API_URL', 'https://api.resend.com/emails')
+if RESEND_API_KEY or os.environ.get('EMAIL_HTTP_PROVIDER', '').lower() == 'resend':
+    EMAIL_BACKEND = 'focusia_api.email_backends.ResendEmailBackend'
+elif os.environ.get('EMAIL_HOST'):
+    EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+else:
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
 EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')

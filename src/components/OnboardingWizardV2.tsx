@@ -495,7 +495,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
     return (
       <div className="min-h-screen bg-white relative flex flex-col items-center px-4 pt-4 pb-6 overflow-hidden font-montserrat">
         <div className="absolute inset-0 pointer-events-none overflow-hidden">
-          <img src="/onda1.png" alt="" draggable={false} className="absolute left-0 top-0 h-full w-auto object-cover" />
+          <img src="/onda1.png" alt="" draggable={false} style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover" />
           <img src="/onda2.png" alt="" draggable={false} className="absolute right-0 top-0 h-full w-auto mt-4 object-cover  " />
         </div>
 
@@ -673,7 +673,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
       <div className="min-h-screen bg-white relative flex flex-col items-center px-4 py-8 overflow-hidden font-montserrat">
         <div className="fixed inset-0 pointer-events-none overflow-hidden">
           {/* Imagen curva izquierda */}
-          <img src="/onda1.png" alt="" className="absolute left-0 top-0 h-full w-auto object-cover opacity-90" />
+          <img src="/onda1.png" alt="" style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover opacity-90" />
           {/* Imagen curva derecha */}
           <img src="/onda2.png" alt="" className="absolute right-0 top-0 h-[500px] w-[200px] object-cover opacity-90 mt-40" />
         </div>
@@ -956,7 +956,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
       <div className="min-h-screen bg-white relative overflow-x-hidden flex flex-col items-center justify-center px-4 py-6 md:py-10 font-montserrat">
         <div className="fixed inset-0 pointer-events-none overflow-hidden">
           {/* Imagen curva izquierda */}
-          <img src="/onda1.png" alt="" className="absolute left-0 top-0 h-full w-auto object-cover opacity-90" />
+          <img src="/onda1.png" alt="" style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover opacity-90" />
           {/* Imagen curva derecha */}
           <img src="/onda2.png" alt="" className="absolute right-0 top-0 h-[500px] w-[200px] object-cover opacity-90 mt-40" />
         </div>
@@ -1143,7 +1143,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
         <div className="min-h-screen bg-white relative overflow-x-hidden flex flex-col items-center justify-center px-4 py-6 md:py-10 font-montserrat">
           {/* Decorative images */}
           <div className="fixed inset-0 pointer-events-none overflow-hidden">
-            <img src="/onda1.png" alt="" className="absolute left-0 top-0 h-full w-auto object-cover opacity-90" />
+            <img src="/onda1.png" alt="" style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover opacity-90" />
             <img src="/onda2.png" alt="" className="absolute right-0 top-0 h-[450px] w-[200px] object-cover opacity-90 mt-48" />
           </div>
 
@@ -2664,7 +2664,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
       <div className="min-h-screen bg-white font-montserrat relative overflow-hidden flex flex-col">
         {/* Blue curved shapes — same as foto */}
         <div className="absolute inset-0 pointer-events-none overflow-hidden">
-          <img src="/onda1.png" alt="" draggable={false} className="absolute left-0 top-0 h-full w-auto object-cover opacity-100" />
+          <img src="/onda1.png" alt="" draggable={false} style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover opacity-100" />
           <img src="/onda2.png" alt="" draggable={false} className="absolute right-0 top-0 h-full w-auto object-cover opacity-100"  />
         </div>
 
@@ -3028,7 +3028,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
     return (
       <div className="min-h-screen bg-white font-montserrat relative overflow-hidden flex flex-col">
         <div className="absolute inset-0 pointer-events-none overflow-hidden">
-          <img src="/onda1.png" alt="" draggable={false} className="absolute left-0 top-0 h-full w-auto object-cover"  />
+          <img src="/onda1.png" alt="" draggable={false} style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover"  />
           <img src="/onda2.png" alt="" draggable={false} className="absolute right-0 top-0 h-full w-auto object-cover mt-4"  />
         </div>
 
