@@ -90,24 +90,10 @@
   display: none !important;
 }
 
-/* Botones < > dentro del popover: píldoras navy (driver.js 1.8) */
+/* Sin botones dentro del popover: la navegación es por las flechas laterales
+   y el avance automático (así se ve en las fotos de la visita guiada). */
 .driver-popover-footer {
-  margin-top: 14px !important;
-}
-.driver-popover-navigation-btns {
-  gap: 8px !important;
-}
-.driver-popover-navigation-btns button {
-  border-radius: 10px !important;
-  font-weight: 800 !important;
-  padding: 8px 18px !important;
-  font-size: 18px !important;
-  line-height: 1 !important;
-  text-shadow: none !important;
-  background: #0b153a !important;
-  color: #fff !important;
-  border: 1px solid #0b153a !important;
-  min-width: 52px;
+  display: none !important;
 }
 .driver-popover-close-btn {
   background: transparent !important;
@@ -177,4 +163,43 @@
   .focusia-tour-card { flex-direction: column; }
   .focusia-tour-card img { width: 72px; height: 72px; }
   .focusia-tour-edge { width: 44px; height: 44px; font-size: 24px; }
+}
+
+/* CTA del popover de la visita guiada: enlace al módulo (§19) */
+.focusia-tour-cta-wrap {
+  margin-top: 10px;
+  display: flex;
+  justify-content: center;
+}
+
+.focusia-tour-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 18px;
+  border-radius: 12px;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(90deg, #1d2fdc 0%, #7c3aed 100%);
+  box-shadow: 0 6px 18px rgba(29, 47, 220, 0.35);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+
+.focusia-tour-cta:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(124, 58, 237, 0.4);
+}
+
+.focusia-tour-cta-arrow {
+  font-weight: 700;
+}
+
+.dark .focusia-tour-cta {
+  background: linear-gradient(90deg, #2563eb 0%, #8b5cf6 100%);
+  color: #ffffff;
 }

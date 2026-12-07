@@ -6,7 +6,7 @@ import {
   Smartphone, MessageCircle, Phone, Sun, Briefcase, Sunrise, SlidersHorizontal,
   ShieldCheck, Download, Trash2, FileText, User as UserIcon, CreditCard,
   LogOut, ChevronRight, X, Loader2, Lock, KeyRound, Leaf,
-  ListChecks, CalendarDays, Heart, Settings, BarChart3, BellRing,
+  ListChecks, CalendarDays, Heart, Settings, BarChart3, BellRing, Clock,
 } from 'lucide-react';
 import { configService, configuracionService, authService } from '../services/api';
 import { AVATARS, AVATARS_DARK, AVATARS_CIBER } from '../constants/avatars';
@@ -182,6 +182,23 @@ function Radio({ activo, color }: { activo: boolean; color?: string }) {
     <span className="w-6 h-6 rounded-full border-2 border-white/40 flex items-center justify-center shrink-0" style={activo ? { borderColor: color } : undefined}>
       {activo && <span className="w-3 h-3 rounded-full" style={{ background: color || '#a855f7' }} />}
     </span>
+  );
+}
+
+/** Campo de hora con icono de reloj (mockup de Excepciones). */
+function CampoHora({ value, onChange, small }: { value: string; onChange: (v: string) => void; small?: boolean }) {
+  return (
+    <div className="relative">
+      <input
+        type="time"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`w-full bg-transparent border border-white/15 text-white [color-scheme:dark] [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none ${
+          small ? 'rounded-lg px-2 py-1.5 text-xs pr-7' : 'rounded-xl px-3 py-2.5 text-sm pr-9'
+        }`}
+      />
+      <Clock className={`absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none text-white/50 ${small ? 'w-3 h-3' : 'w-4 h-4'}`} />
+    </div>
   );
 }
 
@@ -545,19 +562,19 @@ export default function ConfiguracionModule({ username, onClose, onLogout, panta
         <div className="relative min-h-full">
           <img src="/onda1.png" alt="" className="w-30 h-160" />
           <img src="/onda3.png" alt="" aria-hidden className="absolute right-0 top-0 w-30 h-160 object-cover pointer-events-none ml-8" />
-          <div className="relative max-w-6xl  px-6 py-6 -mt-150 ml-25">
-            <div className="flex items-center justify-between">
+          <div className="relative max-w-6xl  px-6 py-6 -mt-150 ml-25 ">
+            <div className="flex items-center justify-between -mt-15">
               <button type="button" onClick={onClose} className="flex items-center gap-2 font-bold text-[#1e1b4b] hover:opacity-70 ">
                 <ArrowLeft className="w-6 h-6" /> Volver
               </button>
               <img src="/focussia.png" alt={i18n.t('focusia_5aq1')} className="w-15" /><span className="w-20 text-center text-xl font-bold text-[#323EC0] ml-20" ><p className="text-center -ml-230 text-xl font-bold">{i18n.t('focusia_5aq1')}</p> </span>
             </div>
-            <h1 className="text-center text-4xl font-black text-[#14173a] mt-8 tracking-wide">{i18n.t('configuracion_dchz')}</h1>
+            <h1 className="text-center text-4xl font-bold text-[#14173a] mt-8 tracking-wide">{i18n.t('configuracion_dchz')}</h1>
             <p className="text-center text-[#2b44ff] font-medium mt-2">
               Aquí puedes ajustar Focusia a tu manera, {nombre}. Elige qué quieres modificar.
             </p>
             <div className="grid md:grid-cols-[300px_1fr] gap-6 mt-8 items-start">
-              <div className="bg-white dark:bg-[#14142e] rounded-xl shadow border border-slate-100 dark:border-white/10 overflow-hidden">
+              <div className="bg-white dark:bg-[#14142e] rounded-md shadow border border-slate-100 dark:border-white/10 overflow-hidden">
                 <img src={fotoMenu} alt={i18n.t('avatar_actual')} className="w-full aspect-[4/5] object-cover" />
                 <div className="p-4 text-center">
                   <p className="font-black text-[#14173a]">{AVATAR_NOMBRES[avatarId] || ''}</p>
@@ -570,7 +587,7 @@ export default function ConfiguracionModule({ username, onClose, onLogout, panta
                     key={it.id}
                     type="button"
                     onClick={() => { setError(''); setScreen(it.id); }}
-                    className="bg-white dark:bg-[#14142e] rounded-2xl shadow-sm border border-slate-100 dark:border-white/10 aspect-square flex items-center justify-center p-4 hover:shadow-md hover:border-[#2b44ff]/40 active:scale-95 transition-all"
+                    className="bg-white dark:bg-[#14142e] rounded-md shadow-sm border border-slate-100 dark:border-white/10 aspect-square flex items-center justify-center p-2 hover:shadow-md hover:border-[#2b44ff]/40 active:scale-95 transition-all w-50"
                   >
                     <span className="font-bold text-[#1e1b4b] text-center">{it.label}</span>
                   </button>
@@ -700,16 +717,24 @@ export default function ConfiguracionModule({ username, onClose, onLogout, panta
     <div className="fixed inset-0 z-[300] bg-[#050816] text-white overflow-y-auto">
       <div className="grid lg:grid-cols-[300px_1fr] min-h-full">
         <aside
-          className="relative p-6 flex flex-col gap-10 overflow-hidden"
-          style={{ backgroundImage: `url("${encodeURI(fotoAside)}")`, backgroundSize: 'cover', backgroundPosition: 'center top' }}
+          className="relative p-6 flex flex-col gap-4 overflow-hidden bg-gradient-to-b from-[#17227d] via-[#0a1030] to-[#050816]"
         >
-          <div className="absolute inset-0 bg-gradient-to-b from-[#0a1030]/80 via-[#0a1030]/30 to-[#050816]/92" aria-hidden />
-          <div className="relative z-10 flex items-center gap-2">
+          <div className="relative z-10 flex items-center gap-2 -mt-3">
             <img src="/focussia.png" alt={i18n.t('focusia_5aq1')} className="w-12 shrink-0" />
             <span className="text-xl font-bold text-white leading-none">{i18n.t('focusia_5aq1')}</span>
           </div>
-          <div className="relative z-10 mt-[32rem]  " />
-          <div className="relative z-10 rounded-xl border border-[#2b44ff]/40 bg-[#0a1030]/80 p-4 text-sm leading-relaxed ">
+          {/* Foto del avatar como tarjeta superior (como en el mockup) */}
+          <div className="relative z-10 rounded-2xl overflow-hidden border border-white/10 bg-[#1e1b4b]">
+            <img
+              src={fotoAside}
+              alt={nombreLia}
+              className="w-full h-[300px] object-cover object-top"
+              onError={(e) => { (e.target as HTMLImageElement).style.visibility = 'hidden'; }}
+            />
+          </div>
+          {/* Burbuja de la acompañante, con cola hacia la foto */}
+          <div className="relative z-10 rounded-xl border border-[#2b44ff]/40 bg-[#0a1030]/80 p-4 text-sm leading-relaxed">
+            <div className="absolute -top-2 right-8 w-3.5 h-3.5 rotate-45 bg-[#0a1030] border-l border-t border-[#2b44ff]/40" aria-hidden />
             <p className="text-[#a855f7] font-black mb-1">{nombreLia}</p>
             {notaLia}
           </div>
@@ -727,7 +752,7 @@ export default function ConfiguracionModule({ username, onClose, onLogout, panta
           )}
         </aside>
         <main className="p-6 lg:p-10 w-full">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between -mt-8">
             <Volver dark onClick={irMenu} />
             <span />
           </div>
@@ -971,7 +996,7 @@ export default function ConfiguracionModule({ username, onClose, onLogout, panta
               key={h.id}
               type="button"
               onClick={() => setHorarioGen(h.id)}
-              className="w-full rounded-xl border bg-white/[0.03] p-4 flex items-center gap-4 text-left transition-all hover:brightness-125"
+              className="w-full rounded-md border bg-white/[0.03] p-4 flex items-center gap-4 text-left transition-all hover:brightness-125"
               style={{ borderColor: horarioGen === h.id ? '#a855f7' : 'rgba(255,255,255,0.1)' }}
             >
               <span className="w-14 h-14 rounded-2xl flex items-center justify-center shrink-0" >
@@ -982,8 +1007,8 @@ export default function ConfiguracionModule({ username, onClose, onLogout, panta
                 <span className="block text-xs text-white/60">{h.desc}</span>
                 {h.id === 'personalizado' && horarioGen === 'personalizado' && (
                   <span className="flex gap-2 mt-2" onClick={e => e.stopPropagation()}>
-                    <input type="time" value={horaIni} onChange={e => setHoraIni(e.target.value)} className="bg-[#0a1030] border border-white/15 rounded-lg px-2 py-1 text-sm" />
-                    <input type="time" value={horaFin} onChange={e => setHoraFin(e.target.value)} className="bg-[#0a1030] border border-white/15 rounded-lg px-2 py-1 text-sm" />
+                    <span className="block w-28"><CampoHora small value={horaIni} onChange={setHoraIni} /></span>
+                    <span className="block w-28"><CampoHora small value={horaFin} onChange={setHoraFin} /></span>
                   </span>
                 )}
               </span>
@@ -997,7 +1022,7 @@ export default function ConfiguracionModule({ username, onClose, onLogout, panta
       <div>
         <h2 className="text-3xl font-bold">{i18n.t('horarios')}</h2>
         <p className="text-white/70 mt-1">{i18n.t('configura_los_momentos_en_que_focusia_no')}</p>
-        <div className="rounded-2xl border border-[#a855f7]/40 bg-white/[0.02] p-5 mt-6">
+        <div className="rounded-md border border-[#a855f7]/40 bg-white/[0.02] p-5 mt-6">
           <p className="font-bold mb-3">{i18n.t('dias_sin_intervencion')}</p>
           <div className="flex flex-wrap gap-2">
             {DIAS.map(d => (
@@ -1013,36 +1038,36 @@ export default function ConfiguracionModule({ username, onClose, onLogout, panta
             ))}
           </div>
         </div>
-        <div className="rounded-2xl border border-[#a855f7]/40 bg-white/[0.02] p-5 mt-4">
+        <div className="rounded-md border border-[#a855f7]/40 bg-white/[0.02] p-5 mt-4">
           <p className="font-bold mb-3">{i18n.t('horas_sin_intervencion')}</p>
           <div className="grid sm:grid-cols-2 gap-4">
             <label className="block text-xs text-white/60">DESDE
-              <input type="time" value={horasOff.desde} onChange={e => setHorasOff(p => ({ ...p, desde: e.target.value }))} className="mt-1 w-full bg-transparent border border-white/15 rounded-xl px-3 py-2.5 text-white text-sm" />
+              <span className="block mt-1"><CampoHora value={horasOff.desde} onChange={(v) => setHorasOff(p => ({ ...p, desde: v }))} /></span>
             </label>
             <label className="block text-xs text-white/60">HASTA
-              <input type="time" value={horasOff.hasta} onChange={e => setHorasOff(p => ({ ...p, hasta: e.target.value }))} className="mt-1 w-full bg-transparent border border-white/15 rounded-xl px-3 py-2.5 text-white text-sm" />
+              <span className="block mt-1"><CampoHora value={horasOff.hasta} onChange={(v) => setHorasOff(p => ({ ...p, hasta: v }))} /></span>
             </label>
           </div>
         </div>
-        <div className="rounded-xl border border-[#a855f7]/40 bg-white/[0.02] p-5 mt-4">
+        <div className="rounded-md border border-[#a855f7]/40 bg-white/[0.02] p-5 mt-4">
           <p className="font-bold mb-3">{i18n.t('no_intervenir_durante')}</p>
           <div className="grid md:grid-cols-3 gap-3">
             {[['descanso', 'MI HORARIO DE DESCANSO'], ['noche', 'LA NOCHE'], ['madrugada', 'LA MADRUGADA']].map(([k, label]) => (
-              <div key={k} className="rounded-xl border border-white/10 p-3">
+              <div key={k} className="rounded-md border border-white/10 p-3">
                 <p className="text-xs font-bold text-center mb-2">{label}</p>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block text-[10px] text-white/60">DESDE
-                    <input type="time" value={periodos[k].desde} onChange={e => setPeriodos(p => ({ ...p, [k]: { ...p[k], desde: e.target.value } }))} className="mt-1 w-full bg-transparent border border-white/15 rounded-lg px-2 py-1.5 text-white text-xs" />
+                    <span className="block mt-1"><CampoHora small value={periodos[k].desde} onChange={(v) => setPeriodos(p => ({ ...p, [k]: { ...p[k], desde: v } }))} /></span>
                   </label>
                   <label className="block text-[10px] text-white/60">HASTA
-                    <input type="time" value={periodos[k].hasta} onChange={e => setPeriodos(p => ({ ...p, [k]: { ...p[k], hasta: e.target.value } }))} className="mt-1 w-full bg-transparent border border-white/15 rounded-lg px-2 py-1.5 text-white text-xs" />
+                    <span className="block mt-1"><CampoHora small value={periodos[k].hasta} onChange={(v) => setPeriodos(p => ({ ...p, [k]: { ...p[k], hasta: v } }))} /></span>
                   </label>
                 </div>
               </div>
             ))}
           </div>
         </div>
-        <div className="rounded-2xl border border-[#a855f7]/40 bg-white/[0.02] p-5 mt-4 flex flex-col md:flex-row md:items-center gap-4">
+        <div className="rounded-md border border-[#a855f7]/40 bg-white/[0.02] p-5 mt-4 flex flex-col md:flex-row md:items-center gap-4">
           <div className="flex-1">
             <p className="font-bold">{i18n.t('acciones_criticas')}</p>
             <p className="text-xs text-white/60">{i18n.t('permitir_intervencion_solo_si_la_accion_')}</p>

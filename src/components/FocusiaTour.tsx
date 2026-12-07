@@ -5,8 +5,8 @@ import { BarChart3 } from 'lucide-react';
 import { driver, type Driver } from 'driver.js';
 import 'driver.js/dist/driver.css';
 import '../tour/focusia-tour.css';
-import { FOCUSIA_TOUR_STEPS, TOUR_AVATAR, type FocusiaTourStep } from '../tour/focusiaTourSteps';
-import { inicioService } from '../services/api';
+import { FOCUSIA_TOUR_STEPS, TOUR_AVATAR, TOUR_MODULE_LINKS, type FocusiaTourStep } from '../tour/focusiaTourSteps';
+import { inicioService, tourModulosService } from '../services/api';
 
 const STORAGE_KEY = 'focusia_tour_seen_v1';
 // Flag que deja el hub ("Iniciar visita guiada") para auto-arrancar el tour
@@ -22,7 +22,7 @@ export function requestTourAutostart() {
 }
 
 // Mira sin consumir: en dev con StrictMode los efectos se montan dos veces y
-// consumir aquí haría que el segundo montaje pierda el arranque.
+// consumir aquí haría que el segundo montaje pierde el arranque.
 function peekTourAutostart(): boolean {
   try {
     return sessionStorage.getItem(TOUR_AUTOSTART_KEY) === '1';
@@ -118,16 +118,22 @@ export function FocusiaTourLauncher({ autoStart = false }: { autoStart?: boolean
       onHighlighted: () => {
         setStepIndex(d.getActiveIndex() ?? 0);
       },
-      steps: steps.map((s, i) => ({
-        element: s.element,
-        popover: {
-          // Tarjeta blanca con avatar + título + texto (réplica fotos).
-          // El CSS (.focusia-tour-popover) la centra arriba como en las fotos.
-          title: `<div class="focusia-tour-card"><img src="${TOUR_AVATAR}" alt={i18n.t('guia_focusia')} /><div><h3>${escapeHtml(s.title)}</h3><p>${escapeHtml(s.description)}</p><div class="focusia-tour-count">${i + 1} / ${steps.length}</div></div></div>`,
-          description: '',
-          popoverClass: 'focusia-tour-popover',
-        },
-      })),
+      steps: steps.map((s) => {
+        const link = TOUR_MODULE_LINKS[s.id];
+        const ctaHtml = link
+          ? '<div class="focusia-tour-cta-wrap"><button type="button" class="focusia-tour-cta" data-module="' + escapeHtml(link.module) + '" data-route="' + escapeHtml(link.to || '') + '">' + escapeHtml(link.label) + ' <span class="focusia-tour-cta-arrow">→</span></button></div>'
+          : '';
+        return {
+          element: s.element,
+          popover: {
+            // Tarjeta blanca con avatar + título + texto (réplica fotos) + CTA al módulo.
+            // El CSS (.focusia-tour-popover) la centra arriba como en las fotos.
+            title: `<div class="focusia-tour-card"><img src="${TOUR_AVATAR}" alt={i18n.t('guia_focusia')} /><div><h3>${escapeHtml(s.title)}</h3><p>${escapeHtml(s.description)}</p></div></div>${ctaHtml}`,
+            description: '',
+            popoverClass: 'focusia-tour-popover',
+          },
+        };
+      }),
     });
 
     driverRef.current = d;
@@ -174,6 +180,24 @@ export function FocusiaTourLauncher({ autoStart = false }: { autoStart?: boolean
     return () => clearTimeout(t);
   }, [active, stepIndex, destroy, logTourEnd]);
 
+  // CTA del popover: registra el módulo como visitado, cierra el tour y
+  // navega a la ruta del módulo (si tiene).
+  useEffect(() => {
+    if (!active) return;
+    const handler = (e: MouseEvent) => {
+      const el = (e.target as HTMLElement)?.closest?.('.focusia-tour-cta') as HTMLElement | null;
+      if (!el) return;
+      e.preventDefault();
+      const modulo = el.getAttribute('data-module') || '';
+      const route = el.getAttribute('data-route') || '';
+      if (modulo) tourModulosService.marcar(modulo).catch(() => {});
+      destroy();
+      if (route) navigateRef.current(route);
+    };
+    document.addEventListener('click', handler);
+    return () => document.removeEventListener('click', handler);
+  }, [active, destroy]);
+
   const goPrev = useCallback(() => {
     if (!driverRef.current) return;
     if (stepIndex <= 0) return;
@@ -191,6 +215,10 @@ export function FocusiaTourLauncher({ autoStart = false }: { autoStart?: boolean
   }, [stepIndex, destroy, logTourEnd]);
 
   const navigate = useNavigate();
+  // El handler del CTA vive en un efecto que no depende de navigate; usar un
+  // ref evita re-registrar el listener en cada cambio de ruta.
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
 
   return (
     <>

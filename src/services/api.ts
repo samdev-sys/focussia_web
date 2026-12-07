@@ -166,6 +166,12 @@ api.interceptors.response.use(
           return api(originalRequest);
         } catch {
           tokenStore.clear();
+          try { localStorage.removeItem(SESSION_KEY); } catch {}
+          // Forzar salida: la sesión ya no es recuperable y la UI quedaría en
+          // estado zombie (pantalla "logueada" pero toda petición da 401).
+          if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+            window.location.href = '/login?expired=1';
+          }
           return Promise.reject(error);
         }
       }
@@ -2229,6 +2235,34 @@ export const ttsService = {
     }, { responseType: 'blob' });
     const blob = new Blob([response.data], { type: 'audio/wav' });
     return URL.createObjectURL(blob);
+  },
+};
+
+// ===== Seguimiento de módulos tras la visita guiada (§19) =====
+export interface TourModuloEstado {
+  module: string;
+  label: string;
+  completado: boolean;
+  fuente: 'datos' | 'visita' | null;
+  visitado: boolean;
+}
+
+export interface TourModulosEstadoData {
+  modulos: TourModuloEstado[];
+  pendientes: string[];
+  pendientes_labels: string[];
+  completados: number;
+  total: number;
+}
+
+export const tourModulosService = {
+  estado: async (): Promise<TourModulosEstadoData> => {
+    const response = await api.get('/api/tour-modulos/estado/');
+    return response.data;
+  },
+  marcar: async (module: string): Promise<{ status: string; module: string; visitado: boolean }> => {
+    const response = await api.post('/api/tour-modulos/marcar/', { module });
+    return response.data;
   },
 };
 

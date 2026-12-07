@@ -53,6 +53,7 @@ from .views import (
     two_factor_verify,
     two_factor_disable,
 )
+from .tour_modulos import tour_modulos_estado, tour_modulos_marcar
 from .admin_api import (
     AdminProgramMonthViewSet, AdminTrainingViewSet, AdminProgramDayViewSet,
     AdminTribuTemaViewSet, AdminLearningCategoryViewSet, AdminLearningModuleViewSet,
@@ -165,6 +166,8 @@ urlpatterns = [
     path('tts/', tts, name='tts'),
     path('tts/avatar/', avatar_tts, name='avatar-tts'),
     path('tts/avatar-sample/<int:avatar_index>/', avatar_voice_sample, name='avatar-voice-sample'),
+    path('tour-modulos/estado/', tour_modulos_estado, name='tour-modulos-estado'),
+    path('tour-modulos/marcar/', tour_modulos_marcar, name='tour-modulos-marcar'),
     path('objetivo-mensual/aprobar/', aprobar_objetivo_mensual, name='aprobar-objetivo-mensual'),
     path('onboarding/avatars/', onboarding_avatars, name='onboarding-avatars'),
     path('onboarding/profile/select-avatar/', onboarding_select_avatar, name='onboarding-select-avatar'),

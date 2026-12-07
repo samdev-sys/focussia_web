@@ -130,7 +130,13 @@ function AppContent() {
   const [inHub, setInHub] = useState(false);
   const [checking, setChecking] = useState(true);
   const [userName, setUserName] = useState('');
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const initialModeParam = (() => {
+    try { return new URLSearchParams(window.location.search).get('mode'); } catch { return null; }
+  })();
+  const [authMode, setAuthMode] = useState<'login' | 'register'>(
+    initialModeParam === 'register' ? 'register' : 'login'
+  );
+  const [guestOnboarding, setGuestOnboarding] = useState(initialModeParam === 'onboarding');
   const [resetToken, setResetToken] = useState<string | null>(() => {
     try {
       return new URLSearchParams(window.location.search).get('token');
@@ -178,9 +184,41 @@ function AppContent() {
     }
   };
 
-  const handleRegister = () => {
+  const replayOnboardingDraft = async () => {
+    try {
+      const raw = localStorage.getItem('focusia_onboarding_draft');
+      if (!raw) return false;
+      const draft = JSON.parse(raw);
+      if (draft.avatar_id) {
+        await onboardingV2Service.selectAvatar(Number(draft.avatar_id)).catch(() => {});
+      }
+      if (draft.intensity) await onboardingV2Service.customizeIntensity(draft.intensity).catch(() => {});
+      await onboardingV2Service.customizeActivations({
+        activations_app: !!draft.activations_app,
+        activations_push: !!draft.activations_push,
+        activations_whatsapp: !!draft.activations_whatsapp,
+        activations_calls: !!draft.activations_calls,
+      }).catch(() => {});
+      const scheduleData: any = { schedule_type: draft.schedule_type || 'manana_tarde' };
+      if (draft.schedule_type === 'personalizado') {
+        scheduleData.custom_schedule_start = draft.custom_schedule_start || null;
+        scheduleData.custom_schedule_end = draft.custom_schedule_end || null;
+      }
+      await onboardingV2Service.customizeSchedule(scheduleData).catch(() => {});
+      if (draft.tone) await onboardingV2Service.customizeTone(draft.tone).catch(() => {});
+      await onboardingV2Service.confirm().catch(() => {});
+      await onboardingV2Service.complete().catch(() => {});
+      localStorage.removeItem('focusia_onboarding_draft');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleRegister = async () => {
     setAuth('session');
-    markOnboardingComplete(false);
+    const replayed = await replayOnboardingDraft();
+    markOnboardingComplete(replayed);
   };
 
   const handleOnboardingComplete = () => {
@@ -221,6 +259,29 @@ function AppContent() {
           setResetToken(null);
           setAuthMode('login');
         }} />
+      ) : guestOnboarding ? (
+        <OnboardingWizardV2
+          onComplete={() => {
+            setGuestOnboarding(false);
+            if (isAuthenticated) {
+              markOnboardingComplete(true);
+              setInHub(true);
+              navigate('/hub', { replace: true });
+            } else {
+              setAuthMode('register');
+              try {
+                const url = new URL(window.location.href);
+                url.searchParams.set('mode', 'register');
+                url.searchParams.set('from', 'onboarding');
+                window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+              } catch { /* ignore */ }
+            }
+          }}
+          isAuthenticated={isAuthenticated}
+          userName={userName}
+          onLogin={async () => { setGuestOnboarding(false); await handleLogin(); }}
+          onRegister={async () => { await handleRegister(); }}
+        />
       ) : !isAuthenticated ? (
         <AuthPanel key={authMode} initialMode={authMode === 'register' ? 'register' : 'login'} onLogin={handleLogin} onRegister={handleRegister} />
       ) : (

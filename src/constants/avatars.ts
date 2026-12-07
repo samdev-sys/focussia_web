@@ -29,6 +29,27 @@ export const AVATAR_VARIACION_POR_NOMBRE: Record<string, string> = {
   sofia: '/Variaciones/SOFIA_VARIACION_01.png',
 };
 
+// Fotos del módulo de Inicio (carpeta public/Avatars_inicio): presentaciones
+// del hub post-onboarding. Se resuelve primero por nombre y luego por id.
+export const AVATARS_INICIO: Record<number, string> = {
+  1: '/Avatars_inicio/john.jpg',
+  2: '/Avatars_inicio/Conrad.jpg',
+  3: '/Avatars_inicio/Ashley.jpg',
+  4: '/Avatars_inicio/Lia.jpg',
+  5: '/Avatars_inicio/Monroe.jpg',
+  6: '/Avatars_inicio/Sophya.jpg',
+};
+
+export const AVATARS_INICIO_POR_NOMBRE: Record<string, string> = {
+  john: '/Avatars_inicio/john.jpg',
+  conrad: '/Avatars_inicio/Conrad.jpg',
+  ashley: '/Avatars_inicio/Ashley.jpg',
+  lia: '/Avatars_inicio/Lia.jpg',
+  monroe: '/Avatars_inicio/Monroe.jpg',
+  sophya: '/Avatars_inicio/Sophya.jpg',
+  sofia: '/Avatars_inicio/Sophya.jpg',
+};
+
 export const AVATARS = [
   { index: 1, name: 'John', file: '/avatar_en_blanco/John.jpeg', genero: 'masculino', voz: '/voces avatar/john -mejorado.mp3' },
   { index: 2, name: 'Conrad', file: '/avatar_en_blanco/conrad.jpeg', genero: 'masculino', voz: '/voces avatar/conrad-mejorado.mp3' },

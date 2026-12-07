@@ -7,15 +7,18 @@ interface ActionButtonProps {
   className?: string;
   variant?: 'default' | 'modern' | 'minimal' | 'dark';
   icon?: React.ReactNode;
+  /** Ancla para la visita guiada (driver.js necesita un elemento con caja real). */
+  id?: string;
 }
 
-export const ActionButton: React.FC<ActionButtonProps> = ({ 
-  label, 
+export const ActionButton: React.FC<ActionButtonProps> = ({
+  label,
   color = "bg-pink-100",
   onClick,
   className = "",
   variant = "default",
-  icon
+  icon,
+  id,
 }) => {
   const darkPill = "dark:bg-[linear-gradient(90deg,#ec4899_0%,#fb923c_55%,#fde047_100%)] dark:!text-[#14050c] dark:border dark:border-orange-300/40 dark:shadow-[0_2px_10px_rgba(251,146,60,0.25)]";
   const baseClasses = {
@@ -28,7 +31,8 @@ export const ActionButton: React.FC<ActionButtonProps> = ({
   const selectedClass = baseClasses[variant];
 
   return (
-    <button 
+    <button
+      id={id}
       onClick={onClick}
       className={`${selectedClass} ${className} flex items-center justify-center gap-2 whitespace-nowrap`}
     >

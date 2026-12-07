@@ -2,11 +2,12 @@ import i18n from '../i18n';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Play, SkipForward, Check, ArrowRight, RotateCcw, Smartphone, Monitor, ShieldCheck } from 'lucide-react';
-import { onboardingV2Service, configService } from '../services/api';
+import { onboardingV2Service, configService, authService } from '../services/api';
 import type { AvatarDataV2, OnboardingProfileData } from '../services/api';
 import { useDeviceType } from '../hooks/useDeviceType';
 import { AVATARS } from '../constants/avatars';
 import HelpChat from './HelpChat';
+import AuthPanel, { RegistroCuenta } from '../Auth';
 import { requestTourAutostart } from './FocusiaTour';
 
 interface Props {
@@ -68,6 +69,13 @@ export default function OnboardingWizardV2({ onComplete, isAuthenticated, userNa
   const [screen, setScreen] = useState(0);
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState(propUserName || '');
+  // El wizard puede montarse antes de que App resuelva el usuario actual.
+  // Sincroniza el nombre cuando la prop llega o cambia, sin pisar un nombre
+  // más específico ya establecido desde el perfil de onboarding.
+  useEffect(() => {
+    const incoming = (propUserName || '').trim();
+    if (incoming) setUserName(prev => prev === incoming ? prev : incoming);
+  }, [propUserName]);
   const [avatar, setAvatar] = useState<AvatarDataV2 | null>(null);
   const [avatars, setAvatars] = useState<AvatarDataV2[]>([]);
   const [profile, setProfile] = useState<OnboardingProfileData | null>(null);
@@ -92,11 +100,17 @@ export default function OnboardingWizardV2({ onComplete, isAuthenticated, userNa
   const [audioDuration, setAudioDuration] = useState(0);
   const [audioCurrentTime, setAudioCurrentTime] = useState(0);
   const [helpChatKey, setHelpChatKey] = useState<string | null>(null);
+  const [showLoginInOnboarding, setShowLoginInOnboarding] = useState(false);
+  useEffect(() => { screenRef.current = screen; }, [screen]);
   // Salida del wizard: sin navigate (estado + URL juntos), tras completar el
   // onboarding la pantalla 11 se quedaba pegada (el <Navigate> vive en "/").
   const navigate = useNavigate();
+  const prevAuthRef = useRef(isAuthenticated);
+  const screenRef = useRef(screen);
 
   useEffect(() => {
+    const wasAuth = prevAuthRef.current;
+    prevAuthRef.current = isAuthenticated;
     if (!isAuthenticated) {
       setScreen(1);
       setLoading(false);
@@ -113,11 +127,18 @@ export default function OnboardingWizardV2({ onComplete, isAuthenticated, userNa
       .then(statusData => {
         if (!mounted) return;
         const target = STATUS_TO_SCREEN[statusData.status] || 1;
-        setScreen(target);
+        // Si el usuario acaba de registrarse dentro del wizard invitado,
+        // conservar el avance y pasar a selección de avatar.
+        if (!wasAuth && screenRef.current >= 1 && target <= 1) {
+          setScreen(Math.max(screenRef.current, 3));
+        } else {
+          setScreen(target);
+        }
       })
-      .catch((err: any) => {
+      .catch(() => {
         if (!mounted) return;
-        setScreen(1);
+        if (!wasAuth && screenRef.current >= 1) setScreen(Math.max(screenRef.current, 3));
+        else setScreen(1);
       })
       .finally(() => {
         clearTimeout(timeout);
@@ -255,14 +276,14 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
 
   // Navegación por step points (Pasos 1-11) — usada por todos los steppers
   useEffect(() => {
-    if (screen === 2) {
+    if (screen === 2 && isAuthenticated) {
       goTo(3);
     }
-  }, [screen, goTo]);
+  }, [screen, goTo, isAuthenticated]);
 
   const goToPaso = useCallback((p: number) => {
     setError(null);
-    if (p === 2) { goTo(3); return; }
+    if (p === 2) { if (isAuthenticated) { goTo(3); } else { goTo(2); } return; }
     if (p <= 4) { goTo(p); return; }
     if (p === 5) { setPersonalizationIntro(true); goTo(5); return; }
     if (p === 6) { setPersonalizationIntro(false); goTo(5); return; }
@@ -271,7 +292,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
     if (p === 9) { goTo(8); return; }
     if (p === 10) { goTo(10); return; }
     if (p === 11) { goTo(11); return; }
-  }, [goTo]);
+  }, [goTo, isAuthenticated]);
 
   const playAvatarVoice = useCallback((avatarId: number, avatarName: string) => {
     try {
@@ -320,7 +341,26 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
     } catch {}
   }, [playingAvatarId]);
 
+  const saveGuestDraft = useCallback(() => {
+    try {
+      localStorage.setItem('focusia_onboarding_draft', JSON.stringify({
+        avatar_id: avatar?.id ?? null,
+        intensity: configIntensity,
+        activations_app: configApp,
+        activations_push: configPush,
+        activations_whatsapp: configWhatsapp,
+        activations_calls: configCalls,
+        schedule_type: configSchedule,
+        custom_schedule_start: configScheduleStart || null,
+        custom_schedule_end: configScheduleEnd || null,
+        tone: configTone,
+        saved_at: new Date().toISOString(),
+      }));
+    } catch { /* ignore */ }
+  }, [avatar, configIntensity, configApp, configPush, configWhatsapp, configCalls, configSchedule, configScheduleStart, configScheduleEnd, configTone]);
+
   const getProfile = useCallback(async () => {
+    if (!isAuthenticated) return null;
     try {
       const p = await onboardingV2Service.getSummary();
       setProfile(p);
@@ -334,38 +374,50 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
       setConfigTone(p.tone);
       return p;
     } catch { return null; }
-  }, [propUserName]);
+  }, [isAuthenticated, propUserName]);
 
   const handleSelectAvatar = useCallback(async (a: AvatarDataV2) => {
     setSaving(true);
     try {
-      const p = await onboardingV2Service.selectAvatar(a.id);
+      if (isAuthenticated) {
+        const p = await onboardingV2Service.selectAvatar(a.id);
+        setProfile(p);
+        setUserName(p.user_first_name || p.user_full_name || propUserName || '');
+      }
       setAvatar(a);
-      setProfile(p);
-      setUserName(p.user_first_name || p.user_full_name || propUserName || '');
-      goTo(3);
+      goTo(4);
     } catch (e: any) {
       setError(e.response?.data?.error || 'Error al seleccionar avatar');
     } finally { setSaving(false); }
-  }, [goTo, propUserName]);
+  }, [isAuthenticated, goTo, propUserName]);
 
   const handleAcceptRecommended = useCallback(async () => {
     setSaving(true);
     try {
-      const p = await onboardingV2Service.acceptRecommended();
-      setProfile(p);
-      setConfigIntensity(p.intensity);
-      setConfigApp(p.activations_app);
-      setConfigPush(p.activations_push);
-      setConfigWhatsapp(p.activations_whatsapp);
-      setConfigCalls(p.activations_calls);
-      setConfigSchedule(p.schedule_type);
-      setConfigTone(p.tone);
+      if (isAuthenticated) {
+        const p = await onboardingV2Service.acceptRecommended();
+        setProfile(p);
+        setConfigIntensity(p.intensity);
+        setConfigApp(p.activations_app);
+        setConfigPush(p.activations_push);
+        setConfigWhatsapp(p.activations_whatsapp);
+        setConfigCalls(p.activations_calls);
+        setConfigSchedule(p.schedule_type);
+        setConfigTone(p.tone);
+      } else {
+        setConfigIntensity('equilibrada');
+        setConfigApp(true);
+        setConfigPush(true);
+        setConfigWhatsapp(true);
+        setConfigCalls(false);
+        setConfigSchedule('manana_tarde');
+        setConfigTone('adaptativo');
+      }
       goTo(9);
     } catch (e: any) {
       setError(e.response?.data?.error || 'Error al aplicar configuración');
     } finally { setSaving(false); }
-  }, [goTo]);
+  }, [isAuthenticated, goTo]);
 
   const handleCustomizeNow = useCallback(() => {
     setEditingConfig(false);
@@ -376,68 +428,69 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
   const handleSaveIntensity = useCallback(async () => {
     setSaving(true);
     try {
-      await onboardingV2Service.customizeIntensity(configIntensity);
+      if (isAuthenticated) await onboardingV2Service.customizeIntensity(configIntensity);
       goTo(6);
     } catch (e: any) {
       setError(e.response?.data?.error || 'Error al guardar');
     } finally { setSaving(false); }
-  }, [configIntensity, goTo]);
+  }, [isAuthenticated, configIntensity, goTo]);
 
   const handleSaveActivations = useCallback(async () => {
     setSaving(true);
     try {
-      await onboardingV2Service.customizeActivations({
-        activations_app: configApp,
-        activations_push: configPush,
-        activations_whatsapp: configWhatsapp,
-        activations_calls: configCalls,
-      });
+      if (isAuthenticated) {
+        await onboardingV2Service.customizeActivations({
+          activations_app: configApp,
+          activations_push: configPush,
+          activations_whatsapp: configWhatsapp,
+          activations_calls: configCalls,
+        });
+      }
       goTo(7);
     } catch (e: any) {
       setError(e.response?.data?.error || 'Error al guardar');
     } finally { setSaving(false); }
-  }, [configApp, configPush, configWhatsapp, configCalls, goTo]);
+  }, [isAuthenticated, configApp, configPush, configWhatsapp, configCalls, goTo]);
 
   const handleSaveSchedule = useCallback(async () => {
     setSaving(true);
     try {
-      const data: any = { schedule_type: configSchedule };
-      if (configSchedule === 'personalizado') {
-        data.custom_schedule_start = configScheduleStart || null;
-        data.custom_schedule_end = configScheduleEnd || null;
+      if (isAuthenticated) {
+        const data: any = { schedule_type: configSchedule };
+        if (configSchedule === 'personalizado') {
+          data.custom_schedule_start = configScheduleStart || null;
+          data.custom_schedule_end = configScheduleEnd || null;
+        }
+        await onboardingV2Service.customizeSchedule(data);
       }
-      await onboardingV2Service.customizeSchedule(data);
       goTo(8);
     } catch (e: any) {
       setError(e.response?.data?.error || 'Error al guardar');
     } finally { setSaving(false); }
-  }, [configSchedule, configScheduleStart, configScheduleEnd, goTo]);
+  }, [isAuthenticated, configSchedule, configScheduleStart, configScheduleEnd, goTo]);
 
   const handleSaveTone = useCallback(async () => {
     setSaving(true);
     try {
-      await onboardingV2Service.customizeTone(configTone);
-      if (!editingConfig) {
+      if (isAuthenticated) {
+        await onboardingV2Service.customizeTone(configTone);
         await getProfile();
-        goTo(9);
-      } else {
-        await getProfile();
-        goTo(9);
       }
+      goTo(9);
     } catch (e: any) {
       setError(e.response?.data?.error || 'Error al guardar');
     } finally { setSaving(false); }
-  }, [configTone, editingConfig, getProfile, goTo]);
+  }, [isAuthenticated, configTone, getProfile, goTo]);
 
   const handleConfirm = useCallback(async () => {
     setSaving(true);
     try {
-      await onboardingV2Service.confirm();
+      if (isAuthenticated) await onboardingV2Service.confirm();
       goTo(10);
     } catch (e: any) {
       setError(e.response?.data?.error || 'Error al confirmar');
     } finally { setSaving(false); }
-  }, [goTo]);
+  }, [isAuthenticated, goTo]);
 
   const handleEditConfig = useCallback(() => {
     setEditingConfig(true);
@@ -447,41 +500,125 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
   const handleComplete = useCallback(async () => {
     setSaving(true);
     try {
-      await onboardingV2Service.complete();
+      if (isAuthenticated) {
+        await onboardingV2Service.complete();
+      } else {
+        saveGuestDraft();
+      }
       goTo(11);
     } catch (e: any) {
       const msg = e?.response?.data?.error || e?.response?.data?.detail || e?.response?.data?.message || e?.message || 'Error al completar';
       setError(msg);
     } finally { setSaving(false); }
-  }, [goTo]);
+  }, [isAuthenticated, saveGuestDraft, goTo]);
 
   const handleDeferTour = useCallback(async () => {
     setSaving(true);
     try {
-      await onboardingV2Service.deferGuidedTour();
-      onComplete();
-      // "Más tarde" no abre el tour: va al Hub, donde el usuario puede
-      // lanzarlo cuando quiera desde el tutorial.
-      navigate('/hub');
+      if (isAuthenticated) {
+        await onboardingV2Service.deferGuidedTour();
+        onComplete();
+        navigate('/hub');
+      } else {
+        saveGuestDraft();
+        onComplete();
+      }
     } catch (e: any) {
       setError(e.response?.data?.error || e?.message || 'Error');
     } finally { setSaving(false); }
-  }, [onComplete, navigate]);
+  }, [isAuthenticated, saveGuestDraft, onComplete, navigate]);
 
   const handleStartTour = useCallback(async () => {
     setSaving(true);
     try {
-      await onboardingV2Service.startGuidedTour();
-      onComplete();
-      // El tour corre sobre el dashboard real: marca el arranque automático y
-      // navega a /app, donde FocusiaTourLauncher (autoStart) lo inicia.
-      requestTourAutostart();
-      navigate('/app');
+      if (isAuthenticated) {
+        await onboardingV2Service.startGuidedTour();
+        onComplete();
+        requestTourAutostart();
+        navigate('/app');
+      } else {
+        saveGuestDraft();
+        onComplete();
+      }
     } catch (e: any) {
       setError(e.response?.data?.error || e?.message || 'Error');
     } finally { setSaving(false); }
-  }, [onComplete, navigate]);
+  }, [isAuthenticated, saveGuestDraft, onComplete, navigate]);
 
+  // ===== Screen 10: Mi perfil (estado y handlers) =====
+  const profileFileRef = useRef<HTMLInputElement>(null);
+  const [profileName, setProfileName] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
+  const [avatarPhoto, setAvatarPhoto] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    if (screen !== 10 || !isAuthenticated) return;
+    let cancelled = false;
+    authService.getCurrentUser().then((me: any) => {
+      if (cancelled) return;
+      setProfileEmail(me?.email || '');
+      setProfileName((prev: string) => prev || me?.username || userName || '');
+      if (me?.avatar_url && typeof me.avatar_url === 'string' && me.avatar_url.startsWith('data:')) {
+        setAvatarPhoto(me.avatar_url);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [screen, isAuthenticated]);
+
+  const handleProfilePhoto = useCallback(async (e: any) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      let finalUrl = dataUrl;
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => { const im = new Image(); im.onload = () => resolve(im); im.onerror = reject; im.src = dataUrl; });
+        const MAX = 200;
+        let width = img.width, height = img.height;
+        if (width > MAX || height > MAX) {
+          if (width > height) { height = Math.round(height * MAX / width); width = MAX; }
+          else { width = Math.round(width * MAX / height); height = MAX; }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width; canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) { ctx.drawImage(img, 0, 0, width, height); finalUrl = canvas.toDataURL('image/jpeg', 0.85); }
+      } catch { /* conservar original */ }
+      setAvatarPhoto(finalUrl);
+      if (isAuthenticated) await authService.updateProfile({ avatar_url: finalUrl });
+    } catch (err: any) {
+      setError(err?.response?.data?.error || err?.message || 'Error al subir la foto');
+    } finally {
+      if (profileFileRef.current) profileFileRef.current.value = '';
+    }
+  }, [isAuthenticated]);
+
+  const handleLogout10 = useCallback(async () => {
+    try { await authService.logout(); } catch { /* ignore */ }
+    window.location.href = '/';
+  }, []);
+
+  const handleContinuar10 = useCallback(async () => {
+    setSavingProfile(true);
+    try {
+      const trimmed = (profileName || '').trim();
+      if (isAuthenticated && trimmed && trimmed !== userName) {
+        await authService.updateProfile({ username: trimmed });
+        setUserName(trimmed);
+      }
+      await handleComplete();
+    } catch (e: any) {
+      setError(e?.response?.data?.error || e?.message || 'Error al guardar');
+    } finally {
+      setSavingProfile(false);
+    }
+  }, [isAuthenticated, profileName, userName, handleComplete]);
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-white font-montserrat">
@@ -555,7 +692,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
           </div>
 
           <button
-            onClick={() => goTo(3)}
+            onClick={() => goTo(isAuthenticated ? 3 : 2)}
             className="w-full mt-5 py-3.5 rounded-xl text-white font-semibold text-[16px] flex items-center justify-center gap-3 transition-all shadow-[0_8px_20px_rgba(29,47,220,0.3)] hover:shadow-[0_10px_24px_rgba(124,58,237,0.4)] bg-gradient-to-r from-[#1d2fdc] to-[#7c3aed] cursor-pointer"
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12,5 19,12 12,19" /></svg>
@@ -590,9 +727,25 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
     );
   }
 
-  // Screen 2 (registro) eliminada del onboarding: el registro vive en Auth.
+  // Screen 2: Registro (insertado en el onboarding)
   if (screen === 2) {
-    return null;
+    if (isAuthenticated) return null;
+    if (showLoginInOnboarding) {
+      return (
+        <AuthPanel
+          initialMode="login"
+          onLogin={onLogin}
+          onRegister={onRegister}
+        />
+      );
+    }
+    return (
+      <RegistroCuenta
+        onExito={() => { onRegister(); }}
+        onIrLogin={() => setShowLoginInOnboarding(true)}
+        paso={{ total: 11, actual: 2, onIrPaso: goToPaso }}
+      />
+    );
   }
 
   if (screen === 3 && avatars.length === 0) {
@@ -675,18 +828,18 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
           {/* Imagen curva izquierda */}
           <img src="/onda1.png" alt="" style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover opacity-90" />
           {/* Imagen curva derecha */}
-          <img src="/onda2.png" alt="" className="absolute right-0 top-0 h-[500px] w-[200px] object-cover opacity-90 mt-40" />
+          <img src="/onda2.png" alt="" className="absolute right-0 top-0 h-[60vh] w-auto object-contain opacity-90 mt-75 ml-12" />
         </div>
 
         <div className="relative z-10 w-full max-w-5xl mx-auto flex flex-col items-center">
-          <div className="flex items-center gap-2 mb-6">
-            <div className="w-8 h-8">
+          <div className="flex items-center gap-2 mb-6 -mt-7">
+            <div className="w-15 h-15">
              <img src="/focusia-logo2.png" alt={i18n.t('focusia_logo_s4nj')} className="w-full h-full" />
             </div>
-            <span className="font-bold text-slate-800 text-xl">{i18n.t('focusia_yg42')}</span>
+            <span className="font-bold text-slate-800 text-3xl">{i18n.t('focusia_yg42')}</span>
           </div>
 
-          <h1 className="text-3xl md:text-4xl lg:text-5xl font-montserrat font-[800] text-slate-900 text-center mb-2">
+          <h1 className="text-3xl md:text-4xl lg:text-4xl font-montserrat font-[800] text-slate-900 text-center mb-2 -mt-6">
             Elige quién te{' '}
             <span className="bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-purple-600">{i18n.t('acompanara')}</span>
           </h1>
@@ -696,9 +849,9 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
 
           {error && <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3 mb-4 w-full">{error}</div>}
 
-          <div className="w-full grid grid-cols-1 lg:grid-cols-5 gap-6 md:gap-8 mb-6">
-            <div className="lg:col-span-3">
-              <div className="relative rounded-3xl overflow-hidden shadow-2xl" style={{ background: 'linear-gradient(135deg, #1E3A8A 0%, #312E81 40%, #1E1B4B 100%)' }}>
+          <div className="w-full grid grid-cols-1 lg:grid-cols-5 gap-6 md:gap-8 mb-6 -mt-7 ">
+            <div className="lg:col-span-3 h-60">
+              <div className="relative rounded-md overflow-hidden shadow-md h-90" style={{ background: 'linear-gradient(135deg, #1E3A8A 0%, #312E81 40%, #1E1B4B 100%)' }}>
                 <div className="absolute inset-0 opacity-30">
                   <svg className="w-[200px] h-[120px]" viewBox="0 0 600 400" preserveAspectRatio="none">
                     <circle cx="500" cy="100" r="200" fill="none" stroke="#7C3AED" strokeWidth="1" />
@@ -707,8 +860,8 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                   </svg>
                 </div>
 
-                <div className="relative flex flex-col md:flex-row">
-                  <div className="w-full md:w-1/2 relative">
+                <div className="relative flex flex-col md:flex-row -mt-2">
+                  <div className="w-full  md:w-1/2 relative">
                     {(() => {
                       const greetingVideo = getGreetingVideo(mainAvatar?.name || '');
                       return greetingVideo ? (
@@ -722,7 +875,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                           onError={(e) => { (e.target as HTMLVideoElement).style.display = 'none'; }}
                         />
                       ) : (
-                        <div className="w-full h-64 md:h-full bg-gradient-to-br from-blue-900 to-purple-900" />
+                        <div className="w-full h-60 md:h-full bg-gradient-to-br from-blue-900 to-purple-900" />
                       );
                     })()}
                     <div className="absolute inset-0" style={{ background: 'linear-gradient(to right, transparent 60%, #1E1B4B)' }} />
@@ -730,14 +883,14 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
 
                   <div className="w-full md:w-1/2 p-6 md:p-8 flex flex-col justify-center">
                     <div className="flex items-center gap-3 mb-1">
-                      <span className="px-3 py-1 rounded-lg bg-blue-600 text-white text-sm font-bold">
+                      <span className="px-3 py-1 rounded-md bg-blue-600 text-white text-sm font-bold">
                         {(mainAvatar?.name || 'AVATAR').substring(0, 3).toUpperCase()}
                       </span>
-                      <h2 className="text-2xl md:text-3xl font-bold text-white">{mainAvatar?.name || 'Avatar'}</h2>
+                      <h2 className="text-2xl md:text-2xl font-bold text-white">{mainAvatar?.name || 'Avatar'}</h2>
                     </div>
                     <p className="text-purple-300 text-sm mb-6">{i18n.t('acompanante_en_enfoque_y_proposito')}</p>
 
-                    <div className="flex items-center gap-3 bg-white rounded-md px-4 py-3 mb-5 -ml-4 w-[280px] h-10">
+                    <div className="flex items-center gap-3 bg-white rounded-md px-4 py-3 mb-5 -ml-4 w-[280px] h-10 -mt-4">
                       <button
                         onClick={() => mainAvatar && playAvatarVoice(mainAvatar.id, mainAvatar.name)}
                         className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 transition-transform hover:scale-105"
@@ -754,7 +907,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                       </span>
                     </div>
 
-                    <div className="bg-white rounded-md rounded-tl-none p-4 mb-4 shadow-lg relative">
+                    <div className="bg-white rounded-md rounded-md-none p-1 mb-4 shadow-lg relative w-70 -ml-4">
                       <div className="absolute -left-2 top-0 w-4 h-4 bg-white" style={{ clipPath: 'polygon(0 0, 100% 0, 100% 100%)' }} />
                       <div className="flex items-start gap-2">
                         <div className="flex-shrink-0">
@@ -784,7 +937,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
               <button
                 onClick={() => { if (mainAvatar) handleSelectAvatar(mainAvatar); }}
                 disabled={saving}
-                className="flex-1 py-4 rounded-xl text-white font-semibold text-lg flex items-center justify-center gap-2 transition-all duration-300 hover:shadow-xl hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                className="flex-1 py-4 rounded-md text-white font-semibold text-lg flex items-center justify-center gap-2 transition-all duration-300 hover:shadow-xl hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-50"
                 style={{ background: 'linear-gradient(135deg, #200013, #814B8D, #143CCC)' }}
               >
                 <div className="w-6 h-6 rounded-full border-2 border-white flex items-center justify-center">
@@ -794,24 +947,15 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                 </div>
                 {saving ? 'Guardando...' : 'Elegir este avatar'}
               </button>
-              <button
-                onClick={handleConfirmAvatarAndContinue}
-                disabled={saving || !mainAvatar}
-                className="flex-1 py-4 rounded-xl text-white font-semibold text-lg flex items-center justify-center gap-3 transition-all duration-300 hover:shadow-xl cursor-pointer disabled:opacity-50"
-                style={{ background: 'linear-gradient(135deg, #35166B, #7C10D4)', boxShadow: '0 8px 20px rgba(69, 14, 165, 0.3)' }}>
-                {saving ? 'Guardando...' : (<>
-                  Continuar
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12,5 19,12 12,19"/></svg>
-                </>)}
-              </button>
+              
               </div>
             </div>
 
             <div className="lg:col-span-2">
-              <h3 className="text-center text-slate-800 font-semibold text-lg mb-4">{i18n.t('escucha_a_los_otros_avatares_tzar')}</h3>
-              <div className="grid grid-cols-3 gap-3 md:gap-4">
+              <h3 className="text-center text-slate-800 font-bold text-lg mb-4">{i18n.t('escucha_a_los_otros_avatares_tzar')}</h3>
+              <div className="grid grid-cols-3 gap-6 md:gap-8">
                 {otherAvatars.map((a) => (
-                  <div key={a.id} className="flex flex-col bg-white rounded-md overflow-hidden shadow-md hover:shadow-xl hover:scale-105 transition-all duration-300 cursor-pointer border border-slate-100">
+                  <div key={a.id} className="flex flex-col bg-white rounded-md overflow-hidden shadow-md hover:shadow-md hover:scale-105 transition-all duration-300 cursor-pointer border border-slate-100 w-35 h-43 -mt-2 ">
                     <button
                       onClick={() => handleSelectAvatar(a)}
                       className="flex flex-col flex-1"
@@ -820,13 +964,13 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                         <img src={getOtherAvatarImage(a.name) || '/avatar_lavanda/lia (2).jpeg'} alt={a.name} className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLVideoElement).style.display = 'none'; }} />
                       </div>
                       <div className="px-3 py-0.5">
-                        <span className="text-xs font-bold text-slate-800 uppercase tracking-wide">{a.name}</span>
+                        <span className="text-xs font-bold text-slate-800 uppercase tracking-wide -ml-2">{a.name}</span>
                       </div>
                     </button>
                     <div className="flex items-center justify-end px-3 py-1">
                       <button
                         onClick={(e) => { e.stopPropagation(); playAvatarVoice(a.id, a.name); }}
-                        className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border-2 border-purple-300 bg-white/80 hover:bg-purple-100 transition-colors"
+                        className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 border-2 border-purple-300 bg-white/80 hover:bg-purple-100 transition-colors -mt-8 ml-2"
                       >
                         {playingAvatarId === a.id ? (
                           <svg width="10" height="10" viewBox="0 0 24 24" fill="#4C1D95"><rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" /></svg>
@@ -958,32 +1102,32 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
           {/* Imagen curva izquierda */}
           <img src="/onda1.png" alt="" style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover opacity-90" />
           {/* Imagen curva derecha */}
-          <img src="/onda2.png" alt="" className="absolute right-0 top-0 h-[500px] w-[200px] object-cover opacity-90 mt-40" />
+          <img src="/onda2.png" alt="" className="absolute right-0 top-0 h-full w-auto object-cover opacity-90 mt-60" />
         </div>
 
         {/* Contenido */}
         <div className="relative z-10 w-full max-w-5xl mx-auto flex flex-col items-center">
           {/* Logo */}
-          <div className="flex items-center gap-2 mb-5">
-            <div className="w-8 h-8">
-              <img src="/focusia-logo2.png" alt={i18n.t('focusia_logo_s4nj')} className="w-full h-full" />
+          <div className="flex items-center gap-2 mb-5 -mt-8">
+            <div className="w-9 h-9">
+              <img src="/focusia-logo2.png" alt={i18n.t('focusia_logo_s4nj')} className="w-full h-full " />
             </div>
-            <span className="font-bold text-slate-800 text-xl">{i18n.t('focusia_yg42')}</span>
+            <span className="font-bold text-slate-800 text-3xl">{i18n.t('focusia_yg42')}</span>
           </div>
 
           {/* Título */}
-          <h1 className="text-3xl md:text-4xl lg:text-5xl font-extrabold font-monserrat text-slate-900 text-center mb-1">
+          <h1 className="text-3xl md:text-4xl lg:text-4xl font-bold font-monserrat text-slate-900 text-center mb-1 -mt-2">
             Tu configuración <span className="text-indigo-600">{i18n.t('recomendada')}</span>
           </h1>
-          <p className="text-slate-500 text-center mb-8 text-base">{i18n.t('puedes_cambiarla_cuando_quieras')}</p>
+          <p className="text-slate-500 text-center mb-8 text-base">{i18n.t('tu_configuracion_inicial_recomendada')}</p>
 
           {error && <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3 mb-4 w-full">{error}</div>}
 
           {/* Grid principal */}
-          <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-8 items-start mb-8">
+          <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-8 items-start mb-8 -mt-4">
             {/* Columna izquierda: Avatar + burbuja */}
             <div className="flex justify-center lg:justify-start">
-              <div className="relative w-[700px] h-[400px] rounded-md overflow-visible" style={{ background: 'linear-gradient(135deg, #FFFFFF 0%, #EAD8FE 50%, #FFFFFF 100%)' }}>
+              <div className="relative w-[700px] h-[370px] rounded-md overflow-visible" style={{ background: 'linear-gradient(135deg, #FFFFFF 0%, #EAD8FE 50%, #FFFFFF 100%)' }}>
                 {/* Imagen del avatar */}
                 <div className="absolute left-0 top-0 w-[300px] h-full rounded-md overflow-hidden bg-purple-100">
                   <img
@@ -1011,12 +1155,12 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
 
             {/* Columna derecha: Lista de configuración */}
             <div>
-              <p className="text-slate-800 font-semibold text-base mb-4">{i18n.t('tu_configuracion_inicial_recomendada')}</p>
+              
               <div className="space-y-3">
                 {configItems.map((item) => (
                   <div
                     key={item.id}
-                    className="flex items-center gap-4 bg-white rounded-xl border border-gray-100 shadow-sm px-5 py-4 hover:shadow-md transition-shadow"
+                    className="flex items-center gap-4 bg-white rounded-md border border-gray-100 shadow-sm px-5 py-4 hover:shadow-md transition-shadow h-15"
                   >
                     <div className="w-10 h-10 rounded-full bg-purple-50 flex items-center justify-center flex-shrink-0">
                       {item.icon}
@@ -1144,18 +1288,18 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
           {/* Decorative images */}
           <div className="fixed inset-0 pointer-events-none overflow-hidden">
             <img src="/onda1.png" alt="" style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover opacity-90" />
-            <img src="/onda2.png" alt="" className="absolute right-0 top-0 h-[450px] w-[200px] object-cover opacity-90 mt-48" />
+            <img src="/onda2.png" alt="" className="absolute right-0 top-0 h-[60vh] w-auto object-contain opacity-90 mt-80 -mr-6" />
           </div>
 
           <div className="relative z-10 w-full max-w-5xl mx-auto flex flex-col">
             {/* Header */}
             <div className="flex items-center justify-between mb-8">
               
-              <div className="flex items-center gap-2 ml-120">
-                <div className="w-8 h-8">
+              <div className="flex items-center gap-2 ml-110 -mt-10">
+                <div className="w-15 h-15">
                   <img src="/focusia-logo2.png" alt={i18n.t('focusia_logo_s4nj')} className="w-full h-full" />
                 </div>
-                <span className="font-bold text-slate-800 text-xl">{i18n.t('focusia_yg42')}</span>
+                <span className="font-bold text-slate-800 text-3xl">{i18n.t('focusia_yg42')}</span>
               </div>
               <div className="flex gap-3">
               </div>
@@ -1171,9 +1315,9 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
             <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-8 items-start mb-8">
             {/* Columna izquierda: Avatar + burbuja */}
             <div className="flex justify-center lg:justify-start">
-              <div className="relative w-[700px] h-[400px] rounded-md overflow-visible" style={{ background: 'linear-gradient(135deg, #FFFFFF 0%, #EAD8FE 50%, #FFFFFF 100%)' }}>
+              <div className="relative w-[700px] h-[330px] rounded-md overflow-visible -mt-6" style={{ background: 'linear-gradient(135deg, #FFFFFF 0%, #EAD8FE 50%, #FFFFFF 100%)' }}>
                 {/* Imagen del avatar */}
-                <div className="absolute left-0 top-0 w-[300px] h-full rounded-md overflow-hidden bg-purple-100">
+                <div className="absolute left-0 top-0 w-[300px] h-[330px] rounded-md overflow-hidden bg-purple-100">
                   <img
                     src={avatarImageIntro || '/avatar_lavanda/lia (2).jpeg'}
                     alt={avatarNameIntro || 'Avatar'}
@@ -1198,11 +1342,11 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
             </div>
 
             {/* Columna derecha: Steps */}
-            <div className="space-y-3 relative z-10">
+            <div className="space-y-3 relative z-10 -mt-6">
               {configItems.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center gap-4 bg-white rounded-xl border border-gray-100 shadow-sm px-5 py-4 hover:shadow-md transition-shadow"
+                  className="flex items-center gap-2 bg-white rounded-md border border-gray-100 shadow-sm px-5 py-4 hover:shadow-md transition-shadow "
                 >
                   <div className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 text-white font-bold text-sm" style={{ background: 'linear-gradient(135deg, #7c3aed, #4f46e5)' }}>
                     {item.id}
@@ -1220,19 +1364,19 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
           </div>
 
             {/* Disclaimer */}
-            
+
 
             {/* Continue Button */}
             <button onClick={() => setPersonalizationIntro(false)}
-              className="w-[500px] py-4 rounded-md text-white font-semibold text-lg flex items-center justify-center gap-3 mt-6 ml-60 transition-all duration-300 hover:shadow-xl cursor-pointer"
+              className="w-[500px] py-4 rounded-md text-white font-semibold text-lg flex items-center justify-center gap-3 -mt-7 ml-60 transition-all duration-300 hover:shadow-xl cursor-pointer "
               style={{ background: 'linear-gradient(135deg, #35166B, #7C10D4)', boxShadow: '0 8px 20px rgba(69, 14, 165, 0.3)' }}>
               Continuar
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12,5 19,12 12,19"/></svg>
             </button>
-            <p className="text-center text-slate-600 text-[13px] mt-8">{i18n.t('toma_menos_de_2_minutos_y_puedes_cambiar')}</p>
+            <p className="text-center text-slate-600 text-[13px] mt-4">{i18n.t('toma_menos_de_2_minutos_y_puedes_cambiar')}</p>
 
             {/* Step Indicator - tal como foto: línea degradada + círculos con checks */}
-            <div className="mt-8 w-full max-w-[560px] mx-auto">
+            <div className="mt-4 w-full max-w-[560px] mx-auto h-8">
               <div className="relative flex items-center justify-between px-1">
                 {/* línea base gris */}
                 <div className="absolute left-3 right-3 top-1/2 h-[2px] bg-slate-200 -translate-y-1/2 rounded-full" />
@@ -1413,14 +1557,14 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
 
           <div className="relative z-10 mt-70 px-4 pb-2 flex flex-col gap-6">
             {/* LÍA card — dark navy with subtle border */}
-            <div className="rounded-xl bg-[#0e0e28]/85 backdrop-blur-xl border border-white/[0.08] p-2 shadow-[0_8px_32px_rgba(0,0,0,0.5)] w-40 ">
+            <div className="rounded-xl bg-[#0e0e28]/85 backdrop-blur-xl border border-white/[0.08] p-2 shadow-[0_8px_32px_rgba(0,0,0,0.5)] w-40 mt-6 ">
               <h3 className="text-[12px] font-extrabold tracking-[0.14em] text-[#a78bfa] mb-3">{liaLabel}</h3>
               <p className="text-[10px] leading-[1.6] text-white/80">{i18n.t('cada_persona_necesita_un_nivel_distinto__vqm3')}</p>
               <p className="text-[10px] leading-[1.6] text-[#a78bfa] font-semibold mt-3">{i18n.t('siempre_podras_cambiarlo_mas_adelante_j0x7')}</p>
             </div>
 
             {/* Nivel de presencia */}
-            <div className="flex flex-col items-center">
+            <div className="flex flex-col items-center mt-10">
               <h4 className="text-[10px] tracking-[0.22em] text-white/30 font-semibold text-center mb-4">{i18n.t('nivel_de_presencia_bxha')}</h4>
                <img src="/levels.png" alt={i18n.t('levels')} className="w-full mt-4" />
               <div className="w-full flex items-center justify-between px-1">
@@ -1475,11 +1619,11 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
 
             {/* Title */}
             <div className="mb-8 lg:mb-10 flex items-start gap-4">
-              <span className="text-[36px] lg:text-[42px] font-bold text-[#8b5cf6] leading-none">1.</span>
+              <span className="text-[36px] md:text-[42px] font-bold text-[#8b5cf6] leading-none -mt-8">1.</span>
               <div>
-                <h1 className="text-[24px] lg:text-[36px] font-bold text-white tracking-tight leading-tight">{i18n.t('intensidad_del_acompanamiento_9iyy')}</h1>
-                <p className="text-[14px] lg:text-[15px] text-white/55 mt-2">{i18n.t('elige_que_tan_presente_quieres_que_este__x12r')}</p>
-                <p className="text-[14px] lg:text-[15px] text-[#a78bfa] mt-0.5">{i18n.t('puedes_cambiar_esta_configuracion_cuando_epln')}</p>
+                <h1 className="text-[24px] lg:text-[33px] font-bold text-white tracking-tight leading-tight -mt-8">{i18n.t('intensidad_del_acompanamiento_9iyy')}</h1>
+                <p className="text-[14px] lg:text-[13px] text-white/55 mt-2">{i18n.t('elige_que_tan_presente_quieres_que_este__x12r')}</p>
+                <p className="text-[14px] lg:text-[13px] text-[#a78bfa] mt-0.5">{i18n.t('puedes_cambiar_esta_configuracion_cuando_epln')}</p>
               </div>
             </div>
 
@@ -1487,8 +1631,8 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 lg:gap-6 flex-1">
               {/* SUAVE */}
               <button onClick={() => setConfigIntensity('suave')} className="group relative flex flex-col items-center text-left">
-                <div className={`w-full rounded-2xl p-[1px] transition-all duration-300 ${configIntensity === 'suave' ? 'bg-gradient-to-b from-[#14b8a6]/60 to-[#14b8a6]/20 shadow-[0_0_24px_rgba(20,184,166,0.25)]' : 'bg-white/[0.06] group-hover:bg-[#14b8a6]/30'}`}>
-                  <div className={`w-full rounded-2xl flex flex-col items-center text-center px-6 py-8 h-[420px] transition-colors ${configIntensity === 'suave' ? 'bg-[#061e2a]' : 'bg-[#0a1620] group-hover:bg-[#061e2a]/80'}`}>
+                <div className={`w-full rounded-xl p-[1px] transition-all duration-300 ${configIntensity === 'suave' ? 'bg-gradient-to-b from-[#14b8a6]/60 to-[#14b8a6]/20 shadow-[0_0_24px_rgba(20,184,166,0.25)]' : 'bg-white/[0.06] group-hover:bg-[#14b8a6]/30'}`}>
+                  <div className={`w-full rounded-xl flex flex-col items-center text-center px-6 py-8 h-[350px] transition-colors ${configIntensity === 'suave' ? 'bg-[#061e2a]' : 'bg-[#0a1620] group-hover:bg-[#061e2a]/80'}`}>
                     {/* Icon circle */}
                     <div className="w-[88px] h-[88px] rounded-full bg-[#0f2e3a]  flex items-center justify-center mb-5 shadow-[0_0_20px_rgba(20,184,166,0.15)]">
                       <img src="/moon.png" alt={i18n.t('suave_w1k2')} className="w-[88px] h-[88px] " />
@@ -1507,24 +1651,24 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
               </button>
 
               {/* EQUILIBRADA — RECOMENDADO */}
-              <button onClick={() => setConfigIntensity('equilibrada')} className="group relative flex flex-col items-center text-left">
+              <button onClick={() => setConfigIntensity('equilibrada')} className="group relative flex flex-col items-center text-left -mt-2">
                 {/* Badge */}
                 <div className="absolute -top-3 left-1/2 -translate-x-1/2 z-20">
-                  <div className="bg-gradient-to-r from-[#2563eb] to-[#7c3aed] text-white text-[10px] font-extrabold px-4 py-1.5 rounded-full flex items-center gap-1.5 shadow-[0_4px_20px_rgba(124,58,237,0.5)] border border-white/20 tracking-wider whitespace-nowrap">
+                  <div className="bg-gradient-to-r from-[#2563eb] to-[#7c3aed] text-white text-[10px] font-bold px-4 py-1.5 rounded-full flex items-center gap-1.5 shadow-[0_4px_20px_rgba(124,58,237,0.5)] border border-white/20 tracking-wider whitespace-nowrap">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="white"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" /></svg>
                     RECOMENDADO
                   </div>
                 </div>
                 <div className={`w-full rounded-xl p-[1px] mt-2 transition-all duration-300 ${configIntensity === 'equilibrada' ? 'bg-gradient-to-b from-[#6366f1] via-[#8b5cf6] to-[#7c3aed] shadow-[0_0_36px_rgba(124,58,237,0.45),0_0_60px_rgba(79,70,229,0.25)]' : 'bg-gradient-to-b from-[#6366f1]/50 to-[#7c3aed]/30 shadow-[0_0_24px_rgba(124,58,237,0.2)]'}`}>
-                  <div className="w-full rounded-xl bg-[#0f0a1e] flex flex-col items-center text-center px-6 py-8 h-[420px] relative overflow-hidden">
+                  <div className="w-full rounded-xl bg-[#0f0a1e] flex flex-col items-center text-center px-2 py-4 h-[350px] relative overflow-hidden">
                     <div className="absolute inset-0 bg-gradient-to-b from-[#7c3aed]/[0.08] via-transparent to-transparent pointer-events-none" />
                     <div className=" w-[88px] h-[88px] rounded-full  bg-[#1e1238]  flex items-center justify-center mb-5 relative z-10 shadow-[0_0_20px_rgba(139,92,246,0.25)]">
                       <img src="/balance.png" alt=""className="w-[88px] h-[88px] " />
                     </div>
                     <h2 className="text-[18px] font-extrabold tracking-[0.08em] text-[#a78bfa] mb-3 relative z-10">{i18n.t('equilibrada')}</h2>
                     <p className="text-[13px] leading-[1.6] text-white/70 flex-1 relative z-10">{i18n.t('focusia_acompana_mediante_recordatorios_')}</p>
-                    <div className="w-full mt-6 flex flex-col items-center gap-2 relative z-10">
-                     <img src="/equilibrio-1.png" alt={i18n.t('suave_w1k2')} className="w-[150px] h-[40px] " />
+                    <div className="w-full -mt-6 flex flex-col items-center gap-2 relative z-10">
+                     <img src="/equilibrio-1.png" alt={i18n.t('suave_w1k2')} className="w-[150px] h-[40px] -mt-2 " />
                       <span className="text-xs font-medium text-[#a78bfa]">{i18n.t('frecuencia_media')}</span>
                     </div>
                   </div>
@@ -1536,14 +1680,14 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
 
               {/* EXIGENTE */}
               <button onClick={() => setConfigIntensity('exigente')} className="group relative flex flex-col items-center text-left md:col-span-2 xl:col-span-1">
-                <div className={`w-full rounded-2xl p-[1px] transition-all duration-300 ${configIntensity === 'exigente' ? 'bg-gradient-to-b from-[#f97316]/60 to-[#ea580c]/20 shadow-[0_0_24px_rgba(249,115,22,0.3)]' : 'bg-white/[0.06] group-hover:bg-[#f97316]/30'}`}>
-                  <div className={`w-full rounded-2xl flex flex-col items-center text-center px-6 py-8 h-[420px] transition-colors ${configIntensity === 'exigente' ? 'bg-[#1a1208]' : 'bg-[#1a1208]/60 group-hover:bg-[#1a1208]'}`}>
-                    <div className="w-[88px] h-[88px] rounded-full bg-[#2a1a08] border border-[#f97316]/30 flex items-center justify-center mb-5 shadow-[0_0_20px_rgba(249,115,22,0.15)]">
+                <div className={`w-full rounded-xl p-[1px] transition-all duration-300 ${configIntensity === 'exigente' ? 'bg-gradient-to-b from-[#f97316]/60 to-[#ea580c]/20 shadow-[0_0_24px_rgba(249,115,22,0.3)]' : 'bg-white/[0.06] group-hover:bg-[#f97316]/30'}`}>
+                  <div className={`w-full rounded-xl flex flex-col items-center text-center px-4 py-6 h-[350px] transition-colors ${configIntensity === 'exigente' ? 'bg-[#1a1208]' : 'bg-[#1a1208]/60 group-hover:bg-[#1a1208]'}`}>
+                    <div className="w-[88px] h-[88px] rounded-full bg-[#2a1a08] border border-[#f97316]/30 flex items-center justify-center mb-5 shadow-[0_0_20px_rgba(249,115,22,0.15)] -mt-2">
                      <img src="/rocket.png" alt="" className="w-[88px] h-[88px]" />
                     </div>
                     <h2 className="text-[18px] font-extrabold tracking-[0.08em] text-[#fb923c] mb-3">{i18n.t('exigente_ywkk')}</h2>
-                    <p className="text-[13px] leading-[1.6] text-white/70 flex-1">Focusia aumenta la frecuencia de las intervenciones y utiliza mensajes más directos para mantener el compromiso con los objetivos.</p>
-                    <div className="w-full mt-6 flex flex-col items-center gap-2">
+                    <p className="text-[13px] leading-[1.6] text-white/70 flex-1 -mt-2">Focusia aumenta la frecuencia de las intervenciones y utiliza mensajes más directos para mantener el compromiso con los objetivos.</p>
+                    <div className="w-full -mt-2 flex flex-col items-center gap-2">
                       <img src="/eficiente-1.png" alt={i18n.t('intenso')} className="w-[150px] h-[40px]" />
                       <span className="text-xs font-medium text-[#fb923c]">{i18n.t('alta_frecuencia')}</span>
                     </div>
@@ -1663,7 +1807,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
               <p className="text-[11.5px] leading-[1.6] text-white/45 m-0">Los canales que elijas determinan cómo y cuándo Focusia puede ayudarte a mantener tu enfoque y avanzar hacia tus objetivos.</p>
             </div>
           </nav>
-          <div className="px-5 pb-10 pt-2 mt-auto">
+          <div className="px-5 pb-10 pt-2 mt-10">
             <div onClick={() => setHelpChatKey('activaciones')} title={i18n.t('abrir_chat_de_ayuda_con_ia')} className="flex items-center justify-between px-3 py-3 rounded-xl bg-white/[0.04] border border-white/[0.05] hover:bg-white/[0.06] transition-colors group cursor-pointer">
               <div className="flex items-center gap-3">
                 <div className="">
@@ -1703,7 +1847,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
             <div className="relative bg-[#03021D] w-45 h-40  -mt-20 rounded-md px-2 py-4 pt-2 pb-2 shadow-[0_12px_32px_rgba(155, 16, 219, 0.86)]">
               <div className="absolute -top-[7px] left-7 w-[14px] h-[14px] bg-[#03021D] rotate-45" />
               <div className="flex items-center gap-2 mb-2.5">
-                <span className="text-[10px] font-extrabold tracking-[0.12em] text-[#9381C9]">{avatarDisplayName6}</span>
+                <span className="text-[10px] font-extrabold tracking-[0.12em] text-[#4623C7]">{avatarDisplayName6}</span>
               </div>
               <p className="text-[13px] leading-[1.6] text-white font-medium">
                 Así podré comunicarme contigo cuando lo necesites, de la forma que prefieras y en el momento adecuado
@@ -1840,7 +1984,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                 </div>
               </div>
 
-              <aside className=" w-[280px] h-[400px] mt-12">
+              <aside className=" w-[200px] h-[400px] mt-8">
                 <div className="relative bg-white/[0.04] border border-white/[0.06] rounded-2xl p-6 pt-7 overflow-hidden">
                   <div className="absolute top-0 right-0 w-[56px] h-[56px] overflow-hidden pointer-events-none">
                     <div className="">
@@ -1889,8 +2033,8 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                       </div>
                     </div>
                   </div>
-                  <div className="mt-5 pt-4 border-t border-white/[0.06] flex gap-2.5">
-                    <img src="/bomb2.png" alt="" className='w-9 h-9' />                    <p className="text-[11px] leading-[1.5] text-white/35">{i18n.t('esta_configuracion_te_ayudara_a_mantener')}</p>
+                  <div className="mt-5 pt-2 border-t border-white/[0.06] flex gap-2 ">
+                    <img src="/bomb2.png" alt="" className='w-9 h-9 -ml-4' /><p className="text-[11px] leading-[1.5] text-white/35">{i18n.t('esta_configuracion_te_ayudara_a_mantener')}</p>
                   </div>
                 </div>
               </aside>
@@ -1972,29 +2116,114 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
       {
         value: 'todo_el_dia',
         label: 'Todo el día',
-        desc: 'Focusia puede intervenir durante toda la jornada activa del usuario.',
+        desc: 'Puedo acompañarte en cualquier momento del día.',
         imgSrc: '/sunBlue.png',
       },
       {
         value: 'horario_laboral',
         label: 'Solo horario laboral',
-        desc: 'Focusia interviene únicamente dentro del horario de trabajo definido por el usuario.',
+        desc: 'Activaciones solo durante tu jornada de trabajo.',
         imgSrc: '/corporative.png',
       },
       {
         value: 'manana_tarde',
         label: 'Mañana y tarde',
-        desc: 'Focusia interviene en bloques principales del día, evitando noche, descanso o madrugada.',
+        desc: 'Te acompaño en las franjas más productivas del día.',
         recommended: true,
         imgSrc: '/sunRelax.png',
       },
       {
         value: 'personalizado',
-        label: 'Personalizado',
-        desc: 'El usuario define manualmente sus horarios permitidos.',
+        label: 'Horario personalizado',
+        desc: 'Elige los bloques de tiempo en los que deseas recibir activaciones.',
         imgSrc: '/clockBlue.png',
       },
     ];
+
+    // Panel derecho "CONFIGURACIÓN RECOMENDADA" (mockup 7): icono circular
+    // centrado, título morado, descripción y caja de franjas sugeridas.
+    const scheduleDetail: Record<string, {
+      titulo: string;
+      desc: string;
+      icono: React.ReactNode;
+      franjas: { icono: React.ReactNode; label: string; hora: string; horaClass?: string }[];
+    }> = {
+      manana_tarde: {
+        titulo: 'Mañana y tarde',
+        desc: 'Es el equilibrio ideal para mantenerte enfocado sin interrumpir tus momentos personales importantes.',
+        icono: (
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2v8" /><path d="m4.93 10.93 1.41 1.41" /><path d="M2 18h2" /><path d="M20 18h2" /><path d="m19.07 10.93-1.41 1.41" /><path d="M22 22H2" /><path d="m8 6 4-4 4 4" /><path d="M16 18a4 4 0 0 0-8 0" /></svg>
+        ),
+        franjas: [
+          {
+            icono:<img src="sunYellow.png" alt="Mañana" className="w-6 h-6 object-contain shrink-0" /> ,
+            label: 'Mañana',
+            hora: '08:00 – 12:30',
+            horaClass: 'text-[#fbbf24]',
+          },
+          {
+            icono: <img src="sunAfter.png" alt="Tarde" className="w-6 h-6 object-contain shrink-0" />,
+            label: 'Tarde',
+            hora: '14:30 – 20:30',
+            horaClass: 'text-[#fb923c]',
+          },
+        ],
+      },
+      todo_el_dia: {
+        titulo: 'Todo el día',
+        desc: 'Cobertura máxima durante tu jornada activa. Focusia evita la madrugada para proteger tu descanso.',
+        icono: (
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#7dd3fc" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></svg>
+        ),
+        franjas: [
+          {
+            icono: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>,
+            label: 'Jornada activa',
+            hora: '07:00 – 22:00',
+          },
+          {
+            icono: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>,
+            label: 'Descanso',
+            hora: '22:00 – 07:00',
+          },
+        ],
+      },
+      horario_laboral: {
+        titulo: 'Solo horario laboral',
+        desc: 'Ideal si quieres separar trabajo y vida personal. Fuera del horario laboral no recibirás activaciones.',
+        icono: (
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" /></svg>
+        ),
+        franjas: [
+          {
+            icono: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" /></svg>,
+            label: 'Laboral',
+            hora: '09:00 – 18:00',
+          },
+          {
+            icono: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>,
+            label: 'Fin de semana',
+            hora: 'Sin activaciones',
+            horaClass: 'text-white/50',
+          },
+        ],
+      },
+      personalizado: {
+        titulo: 'Horario personalizado',
+        desc: 'Tú tienes el control total. Focusia solo intervendrá dentro del bloque que definas.',
+        icono: (
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
+        ),
+        franjas: [
+          {
+            icono: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>,
+            label: 'Tu bloque',
+            hora: `${configScheduleStart || '07:00'} – ${configScheduleEnd || '15:00'}`,
+          },
+        ],
+      },
+    };
+    const detail = scheduleDetail[configSchedule] || scheduleDetail['manana_tarde'];
 
     return (
       <div className="min-h-screen bg-[#0f0e2e] font-montserrat flex overflow-hidden">
@@ -2032,12 +2261,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                 </div>
               );
             })}
-            <div className="mt-4 mx-1 bg-white/[0.04] border border-white/[0.06] rounded-xl p-4 flex gap-3">
-              <div className="">
-                <svg className="w-6 h-6 text-[#4020A0]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><polyline points="9,12 11,14 15,10" /></svg>
-              </div>
-              <p className="text-[11.5px] leading-[1.6] text-white/45 m-0">Esta pantalla protege tu experiencia y evita que Focusia moleste en momentos inadecuados. Fuera de los horarios permitidos no interrumpirá.</p>
-            </div>
+            
           </nav>
           <div className="px-5 pb-10 pt-2 mt-auto">
             <div onClick={() => setHelpChatKey('horarios')} title={i18n.t('abrir_chat_de_ayuda_con_ia')} className="flex items-center justify-between px-3 py-3 rounded-xl bg-white/[0.04] border border-white/[0.05] hover:bg-white/[0.06] transition-colors group cursor-pointer">
@@ -2138,10 +2362,10 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
             <div className="flex flex-col xl:flex-row gap-6 xl:gap-6 p-4 lg:p-8 pb-0">
               {/* Main content — 4 cards */}
               <div className="flex-1 min-w-0">
-                <h1 className="text-[26px] lg:text-[28px] font-bold tracking-tight text-white leading-tight mb-2">
+                <h1 className="text-[26px] lg:text-[28px] font-bold tracking-tight text-white leading-tight mb-2 -mt-8">
                   <span className="text-[#8b5cf6] mr-2">3.</span>Horarios permitidos
                 </h1>
-                <p className="text-[13.5px] leading-relaxed text-white/45 mb-6">Define en qué horarios Focusia puede acompañarte con recordatorios, mensajes o activaciones. Fuera de estos horarios, el sistema no interrumpirá.</p>
+                <p className="text-[13.5px] leading-relaxed text-white/45 mb-6">Define en qué horarios Focusia puede acompañarte.<br /><span className="text-[#a78bfa]">Fuera de estos horarios, el sistema no enviará activaciones.</span></p>
 
                 {error && <div className="bg-red-500/10 border border-red-500/20 text-red-300 text-[13px] rounded-xl px-4 py-3 mb-5">{error}</div>}
 
@@ -2162,13 +2386,16 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                           <img src={opt.imgSrc} alt={opt.label} className="w-10 h-12 object-contain" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="text-[13.5px] font-semibold text-white leading-tight">{opt.label}</h3>
-                            {opt.recommended && (
-                              <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#2563eb] to-[#7c3aed] text-white text-[10px] font-bold tracking-wide whitespace-nowrap">{i18n.t('recomendado_qgub')}</span>
-                            )}
-                          </div>
+                          <h3 className="text-[13.5px] font-semibold text-white leading-tight">{opt.label}</h3>
                           <p className="text-[12px] text-white/60 leading-relaxed mt-0.5">{opt.desc}</p>
+                          {opt.recommended && (
+                            <div className="flex justify-end mt-1.5">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[#8b5cf6]/50 bg-[#8b5cf6]/15 text-[#c4b5fd] text-[9.5px] font-bold tracking-wide whitespace-nowrap">
+                                <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="12,2 15,9 22,9.5 16.5,14 18.5,21 12,17 5.5,21 7.5,14 2,9.5 9,9" /></svg>
+                                RECOMENDADO
+                              </span>
+                            </div>
+                          )}
                         </div>
                         <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${isSelected ? 'bg-[#8b5cf6]/20 border-[#8b5cf6]' : 'bg-white/10 border-white/20'}`}>
                           {isSelected && <div className="w-2.5 h-2.5 rounded-full bg-[#8b5cf6]" />}
@@ -2202,137 +2429,44 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                 )}
               </div>
 
-              {/* RIGHT PANEL 280px — detalle dinámico según tab seleccionado */}
-              <aside className="w-[280px] shrink-0 mt-12">
-                <div key={configSchedule} className="relative bg-white/[0.04] border border-white/[0.06] rounded-xl p-6 pt-7 overflow-hidden transition-all duration-300">
-                  <div className="absolute top-0 right-0 w-[56px] h-[56px] overflow-hidden pointer-events-none">
-                    <div className="" />
-                     <img src="/member.png" alt="" className='w-8 h-10 ml-5' />
+              {/* RIGHT PANEL 200px — detalle dinámico según tab seleccionado (mockup 7) */}
+              <aside className="w-[230px] shrink-0 -mt-8">
+                <div key={configSchedule} className="relative bg-white/[0.04] border border-white/[0.06] rounded-xl p-6 overflow-hidden transition-all duration-300">
+                  <div className="flex items-start justify-between mb-5">
+                    <p className="text-[11px] font-bold tracking-[0.14em] text-white leading-snug pr-2">CONFIGURACIÓN<br />RECOMENDADA</p>
+                      <img src="member.png" alt="Recomendado" className="w-10 h-20 object-contain shrink-0 -mt-10" />
                   </div>
-                  <p className="text-[11px] font-semibold tracking-[0.14em] text-white mb-4">{i18n.t('configuracion_recomendada')}</p>
-                  <div className="flex items-center gap-3 mb-5">
-                    <div key={`icon-${configSchedule}`} className="w-12 h-12 rounded-xl bg-[#7c3aed]/15 border border-[#7c3aed]/20 flex items-center justify-center shrink-0 overflow-hidden">
-                      <img src={(scheduleCards.find((o) => o.value === configSchedule)?.imgSrc) || '/sunRelax.png'} alt="" className="w-9 h-9 object-contain" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
-                    </div>
-                    <div>
-                      <p className="text-[13px] font-semibold text-white leading-tight">
-                        {configSchedule === 'todo_el_dia' ? 'Todo el día' : configSchedule === 'horario_laboral' ? 'Solo horario laboral' : configSchedule === 'personalizado' ? 'Horario personalizado' : 'Mañana y tarde'}
-                      </p>
-                      <p className="text-[11px] text-white/40">
-                        {configSchedule === 'manana_tarde' ? 'Recomendado para ti' : configSchedule === 'todo_el_dia' ? 'Cobertura total activa' : configSchedule === 'horario_laboral' ? 'Lunes a viernes' : 'Definido por ti'}
-                      </p>
+                  <div className="flex flex-col items-center text-center">
+                    <img src="sunWhite.png" alt="" className="w-20 h-16 object-contain shrink-0" />
+                    <p className="text-[15px] font-bold text-[#a78bfa] leading-tight">{detail.titulo}</p>
+                    <p className="text-[11.5px] leading-[1.55] text-white/65 mt-2">{detail.desc}</p>
+                  </div>
+
+                  <div className="mt-4 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
+                    <p className="text-[10px] font-semibold tracking-[0.12em] text-white/50 text-center mb-2">FRANJAS SUGERIDAS</p>
+                    <div className="space-y-1.5">
+                      {detail.franjas.map((f, idx) => (
+                        <div key={idx} className="flex items-center gap-2.5 px-2 py-1.5">
+                          {f.icono}
+                          <span className="text-[11.5px] font-semibold text-white/70 flex-1 text-left">{f.label}</span>
+                          <span className={`text-[12px] font-bold ${f.horaClass || 'text-white'}`}>{f.hora}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
 
-                  <div className="space-y-3">
-                    {configSchedule === 'manana_tarde' && (
-                      <>
-                        <div className="bg-white/[0.05] border border-white/[0.06] rounded-xl px-4 py-3 flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-[#0ea5e9]/15 border border-[#0ea5e9]/20 flex items-center justify-center shrink-0">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold tracking-wide text-white/50 leading-none">{i18n.t('manana')}</p>
-                            <p className="text-[13px] font-bold text-white mt-1">08:00 – 12:30</p>
-                          </div>
-                        </div>
-                        <div className="bg-white/[0.05] border border-white/[0.06] rounded-xl px-4 py-3 flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-[#f59e0b]/15 border border-[#f59e0b]/20 flex items-center justify-center shrink-0">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold tracking-wide text-white/50 leading-none">{i18n.t('tarde')}</p>
-                            <p className="text-[13px] font-bold text-white mt-1">14:30 – 20:30</p>
-                          </div>
-                        </div>
-                        <div className="bg-white/[0.05] border border-white/[0.06] rounded-xl px-4 py-3 flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold tracking-wide text-white/50 leading-none">{i18n.t('pausa_nocturna')}</p>
-                            <p className="text-[13px] font-bold text-white mt-1">{i18n.t('20_30_08_00_sin_interrupciones')}</p>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                    {configSchedule === 'todo_el_dia' && (
-                      <>
-                        <div className="bg-white/[0.05] border border-white/[0.06] rounded-xl px-4 py-3 flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-[#0ea5e9]/15 border border-[#0ea5e9]/20 flex items-center justify-center shrink-0">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold tracking-wide text-white/50 leading-none">{i18n.t('jornada_activa')}</p>
-                            <p className="text-[13px] font-bold text-white mt-1">07:00 – 22:00</p>
-                          </div>
-                        </div>
-                        <div className="bg-white/[0.05] border border-white/[0.06] rounded-xl px-4 py-3 flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold tracking-wide text-white/50 leading-none">{i18n.t('descanso')}</p>
-                            <p className="text-[13px] font-bold text-white mt-1">{i18n.t('22_00_07_00_silenciado')}</p>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                    {configSchedule === 'horario_laboral' && (
-                      <>
-                        <div className="bg-white/[0.05] border border-white/[0.06] rounded-xl px-4 py-3 flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-[#38bdf8]/15 border border-[#38bdf8]/20 flex items-center justify-center shrink-0">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold tracking-wide text-white/50 leading-none">{i18n.t('laboral')}</p>
-                            <p className="text-[13px] font-bold text-white mt-1">09:00 – 18:00</p>
-                          </div>
-                        </div>
-                        <div className="bg-white/[0.05] border border-white/[0.06] rounded-xl px-4 py-3 flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center shrink-0">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold tracking-wide text-white/50 leading-none">{i18n.t('fin_de_semana')}</p>
-                            <p className="text-[13px] font-bold text-white mt-1">{i18n.t('sin_activaciones')}</p>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                    {configSchedule === 'personalizado' && (
-                      <>
-                        <div className="bg-[#7c3aed]/10 border border-[#7c3aed]/25 rounded-xl px-4 py-3 flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-[#7c3aed]/20 border border-[#7c3aed]/30 flex items-center justify-center shrink-0">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c4b5fd" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                          </div>
-                          <div>
-                            <p className="text-[11px] font-semibold tracking-wide text-white/50 leading-none">{i18n.t('tu_bloque')}</p>
-                            <p className="text-[13px] font-bold text-white mt-1">{configScheduleStart || '07:00'} – {configScheduleEnd || '15:00'}</p>
-                          </div>
-                        </div>
-                        <p className="text-[11px] leading-[1.5] text-white/40 px-1">{i18n.t('ajusta_las_horas_con_los_selectores_de_l')}</p>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="mt-5 pt-4 border-t border-white/[0.06] flex gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#7c3aed]/10 border border-[#7c3aed]/15 flex items-center justify-center shrink-0 mt-0.5">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9,12 11,14 15,10"/></svg>
+                  <div className="mt-4 pt-3 border-t border-white/[0.06] flex gap-2.5">
+                    <div className="w-7 h-7 rounded-full bg-[#7c3aed]/10 border border-[#7c3aed]/15 flex items-center justify-center shrink-0 mt-0.5">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
                     </div>
-                    <p className="text-[11px] leading-[1.55] text-white/40">
-                      {configSchedule === 'manana_tarde' && 'Esta franja mantiene un equilibrio entre acompañamiento constante y descanso. Puedes cambiarla cuando quieras.'}
-                      {configSchedule === 'todo_el_dia' && 'Cobertura máxima durante tu jornada activa. Focusia evita la madrugada para proteger tu descanso.'}
-                      {configSchedule === 'horario_laboral' && 'Ideal si quieres separar trabajo y vida personal. Fuera del horario laboral no recibirás activaciones.'}
-                      {configSchedule === 'personalizado' && 'Tú tienes el control total. Focusia solo intervendrá dentro del bloque que definas.'}
-                    </p>
+                    <p className="text-[11px] leading-[1.55] text-white/45">Podrás ajustar los horarios cuando quieras desde la configuración de Focusia.</p>
                   </div>
                 </div>
               </aside>
             </div>
 
             {/* Footer — Paso 8 de 11 + CONTINUAR */}
-            <div className="mt-6 lg:mt-8 mx-4 lg:mx-8 mb-6 flex flex-col lg:flex-row items-stretch lg:items-center gap-4">
+            <div className="-mt-10 lg:-mt-6 lg:mx-8 mb-6 flex flex-col lg:flex-row items-stretch lg:items-center gap-4">
               <div className="flex-1 flex items-center gap-3 bg-[#1a1033]/70 lg:bg-[#0c0b24]/70 border border-white/[0.06] rounded-xl lg:rounded-xl px-4 py-3 backdrop-blur-sm min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-[#1a1a2e] border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
                   <img src="/footer_image.png" alt="" className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
@@ -2449,9 +2583,9 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
       };
       const active = map[variant];
       return (
-        <div className="flex items-center gap-[6px] justify-center bg-black/25 rounded-md px-3 py-2 border border-white/[0.04]">
-          {[0,1,2,3].map(i => <span key={i} className={`w-[7px] h-[7px] rounded-full ${active} ${i===3 ? 'shadow-[0_0_8px_currentColor] w-[9px] h-[9px]' : ''}`} style={i===3?{boxShadow:`0 0 8px ${variant==='green'?'#22c55e':variant==='blue'?'#3b82f6':variant==='orange'?'#f97316':'#a78bfa'}`}:undefined} />)}
-          {[0,1,2].map(i => <span key={`dim-${i}`} className="w-[7px] h-[7px] rounded-full bg-white/10" />)}
+        <div className="flex items-center gap-[5px] justify-center bg-black/25 rounded-md px-2.5 py-1.5 border border-white/[0.04]">
+          {[0,1,2,3].map(i => <span key={i} className={`w-[6px] h-[6px] rounded-full ${active} ${i===3 ? 'shadow-[0_0_8px_currentColor] w-[8px] h-[8px]' : ''}`} style={i===3?{boxShadow:`0 0 8px ${variant==='green'?'#22c55e':variant==='blue'?'#3b82f6':variant==='orange'?'#f97316':'#a78bfa'}`}:undefined} />)}
+          {[0,1,2].map(i => <span key={`dim-${i}`} className="w-[6px] h-[6px] rounded-full bg-white/10" />)}
         </div>
       );
     };
@@ -2506,13 +2640,13 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
         </aside>
 
         {/* CENTER AVATAR PANEL */}
-        <div className="hidden lg:flex fixed left-[240px] top-0 h-full w-[250px] shrink-0 overflow-hidden flex-col bg-[#0a0a2a] border-r border-white/[0.06]">
+        <div className="hidden lg:flex fixed left-[240px] top-0 h-full w-[250px] shrink-0 overflow-hidden flex-col bg-[#0a0a2a] border-r border-white/[0.06] ">
           <img src={avatarImg8} alt={avatarDisplayName8} className="absolute inset-0 w-full h-full object-cover object-top" style={{ objectPosition: 'center top' }} onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
           <div className="absolute inset-0 bg-gradient-to-b from-[#1a1aff]/15 via-transparent to-transparent pointer-events-none" />
           <div className="absolute top-[10%] left-1/2 -translate-x-1/2 w-[200px] h-[200px] bg-[#4f46e5]/15 blur-[50px] rounded-full pointer-events-none" />
           <div className="absolute inset-0 pointer-events-none" />
-          <div className="relative z-10 mt-50 px-4 pb-6 flex flex-col gap-5 w-[200px]">
-            <div className="rounded-xl bg-[#0e0e28]/90 backdrop-blur-xl border border-white/[0.08] p-5 shadow-[0_8px_32px_rgba(0,0,0,0.5)]">
+          <div className="relative z-10 mt-50 px-4 pb-6 flex flex-col gap-5 w-[200px] ">
+            <div className="rounded-xl bg-[#0e0e28]/90 backdrop-blur-xl border border-white/[0.08] p-5 shadow-[0_8px_32px_rgba(0,0,0,0.5)] mt-20">
               <h3 className="text-[12px] font-extrabold tracking-[0.14em] text-[#a78bfa] mb-3">{avatarDisplayName8}</h3>
               <p className="text-[10px] leading-[1.6] text-white/80">El tono define cómo me comunicaré contigo en tu día a día. Elige el estilo que mejor se adapta a tu personalidad y objetivos.</p>
               <p className="text-[10px] leading-[1.6] text-[#a78bfa] font-semibold mt-3">{i18n.t('siempre_podras_cambiarlo_cuando_quieras_8o8i')}</p>
@@ -2542,16 +2676,16 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
           <main className="flex-1 px-6 lg:px-8 py-8 flex flex-col">
             {error && <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-sm rounded-lg p-3 mb-6">{error}</div>}
 
-            <div className="mb-8 flex items-start gap-4">
-              <span className="text-[36px] font-bold text-[#8b5cf6] leading-none">4.</span>
+            <div className="mb-8 flex items-start gap-4 -mt-4">
+              <span className="text-[30px] font-bold text-[#8b5cf6] leading-none">4.</span>
               <div>
-                <h1 className="text-[28px] lg:text-[34px] font-bold text-white tracking-tight leading-tight">{i18n.t('tono_del_avatar_kac8')}</h1>
+                <h1 className="text-[28px] lg:text-[30px] font-bold text-white tracking-tight leading-tight">{i18n.t('tono_del_avatar_kac8')}</h1>
                 <p className="text-[14px] text-white/55 mt-2">{i18n.t('elige_el_estilo_con_que_tu_avatar_te_aco_tdul')}</p>
                 <p className="text-[14px] text-[#a78bfa]">{i18n.t('podras_modificarlo_cuando_quieras_qqsf')}</p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 lg:gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 lg:gap-4 max-w-[900px]">
               {toneOptions.map(opt => {
                 const isSelected = configTone === opt.id;
                 return (
@@ -2565,29 +2699,29 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                       </div>
                     )}
                     <div className={`w-full rounded-xl p-[1px] transition-all duration-300 ${isSelected ? (opt.id==='adaptativo' ? 'bg-gradient-to-b from-[#6366f1] via-[#8b5cf6] to-[#7c3aed] shadow-[0_0_32px_rgba(124,58,237,0.45)]' : `shadow-[0_0_24px_${opt.color}30]` ) : 'bg-white/[0.06] group-hover:bg-white/[0.10]'}`} style={isSelected && opt.id!=='adaptativo' ? { background: `linear-gradient(to bottom, ${opt.color}60, ${opt.color}20)` } : undefined}>
-                      <div className={`w-full rounded-xl flex flex-col items-center text-center px-5 py-7 h-[380px] ${opt.id==='adaptativo' && isSelected ? 'bg-[#130f2a]' : isSelected ? '' : 'bg-[#0a0f1e]'}`} style={isSelected && opt.id!=='adaptativo' ? { background: opt.bg } : opt.id==='adaptativo' && isSelected ? undefined : { background: '#0a0f1e' }}>
-                        <div className={`w-[84px] h-[84px] rounded-full flex items-center justify-center mb-4 border shadow-[0_0_20px_rgba(0,0,0,0.3)] ${opt.iconBg} ${opt.recommended && isSelected ? 'mt-2' : ''}`}>
+                      <div className={` -mt-7 w-full rounded-xl flex flex-col items-center text-center px-4 py-6 h-[248px] ${opt.id==='adaptativo' && isSelected ? 'bg-[#130f2a]' : isSelected ? '' : 'bg-[#0a0f1e]'}`} style={isSelected && opt.id!=='adaptativo' ? { background: opt.bg } : opt.id==='adaptativo' && isSelected ? undefined : { background: '#0a0f1e' }}>
+                        <div className={`w-16 h-16 rounded-full flex items-center justify-center mb-3 border shadow-[0_0_20px_rgba(0,0,0,0.3)] ${opt.iconBg} ${opt.recommended && isSelected ? 'mt-2' : ''}`}>
                           {opt.id === 'cercano_motivador' && (
-                            <img src="/smile.png" alt=""  className='w-20 h-20 flex items-center justify-center' />
+                            <img src="/smile.png" alt="" className='w-10 h-10' />
                           )}
                           {opt.id === 'claro_estrategico' && (
-                            <img src="/archer.png" alt=""  className='w-20 h-20 flex items-center justify-center' />
+                            <img src="/archer.png" alt="" className='w-10 h-10' />
                           )}
                           {opt.id === 'firme_exigente' && (
-                            <img src="/safeOrange.png" alt=""  className='w-10 h-15 flex items-center justify-center' />
+                            <img src="/safeOrange.png" alt="" className='w-10 h-10' />
                           )}
                           {opt.id === 'adaptativo' && (
-                            <img src="/stars.png" alt="" className='w-15 h-15 flex items-center justify-center' />
+                            <img src="/stars.png" alt="" className='w-10 h-10' />
                           )}
                         </div>
-                        <h2 className={`text-[15px] font-extrabold tracking-[0.06em] whitespace-pre-line leading-tight mb-3 ${opt.textColor}`}>{opt.label}</h2>
-                        <p className="text-[12.5px] leading-[1.6] text-white/65 flex-1 whitespace-pre-line">{opt.desc}</p>
-                        <div className="w-full mt-5 flex justify-center">
+                        <h2 className={`text-[13px] font-extrabold tracking-[0.06em] whitespace-pre-line leading-tight mb-2 ${opt.textColor}`}>{opt.label}</h2>
+                        <p className="text-[11.5px] leading-[1.55] text-white/65 flex-1 whitespace-pre-line">{opt.desc}</p>
+                        <div className="w-full mt-1 flex justify-center">
                           <ToneDots variant={opt.dots} />
                         </div>
                       </div>
                     </div>
-                    <div className={`mt-4 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all ${isSelected ? 'shadow-[0_0_10px_rgba(0,0,0,0.4)]' : 'border-white/15 group-hover:border-white/30'}`} style={isSelected ? { borderColor: opt.color, background: `${opt.color}20` } : undefined}>
+                    <div className={`mt-3.5 w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${isSelected ? 'shadow-[0_0_10px_rgba(0,0,0,0.4)]' : 'border-white/15 group-hover:border-white/30'}`} style={isSelected ? { borderColor: opt.color, background: `${opt.color}20` } : undefined}>
                       {isSelected && <div className="w-2.5 h-2.5 rounded-full" style={{ background: opt.color }} />}
                     </div>
                   </button>
@@ -2596,7 +2730,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
             </div>
 
             {/* Info bar */}
-            <div className="mt-6 flex items-center gap-3 bg-[#0c0c24] border border-white/[0.06] rounded-xl px-5 py-4">
+            <div className="mt-6 flex items-center gap-3 bg-[#0c0c24] border border-white/[0.06] rounded-md px-4 py-2">
               <div className="w-10 h-10 rounded-xl bg-[#1e1b4b] flex items-center justify-center shrink-0">
                   <img src="/brain.png" alt="" />
               </div>
@@ -2604,23 +2738,24 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
             </div>
 
             {/* Bottom bar — Paso 9 de 11 */}
-            <div className="mt-6 flex flex-col lg:flex-row items-center justify-between gap-4 bg-[#0c0c24] border border-white/[0.06] rounded-2xl px-4 py-4 lg:px-5">
+            <div className="mt-6 flex flex-col lg:flex-row items-center justify-between gap-4 bg-[#0c0c24] border border-white/[0.06] rounded-md px-4 py-4 lg:px-5">
               <div className="flex items-center gap-4 w-full lg:w-auto flex-1 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-[#1a1a35]  flex items-center justify-center shrink-0">
                   <img src="/footer_image.png" alt="" />
                 </div>
                 <span className="text-sm font-medium text-white/60 whitespace-nowrap">{i18n.t('paso_9_de_11')}</span>
-                <div className="hidden sm:flex flex-1 max-w-[380px] items-center justify-between relative mx-2">
-                  <div className="absolute left-0 right-0 top-1/2 h-[3px] bg-white/10 -translate-y-1/2 rounded-full" />
-                  <div className="absolute left-0 top-1/2 h-[3px] bg-gradient-to-r from-[#2563eb] to-[#7c3aed] -translate-y-1/2 rounded-full" style={{ width: '72%' }} />
+                <div className="hidden sm:flex flex-1 max-w-[340px] items-center mx-2">
                   {Array.from({ length: 11 }, (_, i) => {
                     const n = i + 1;
                     const isCompleted = n < 9;
                     const isCurrent = n === 9;
                     return (
-                      <button key={n} onClick={() => goToPaso(n)} title={`Ir al paso ${n} de 11`} aria-label={`Ir al paso ${n} de 11`} className={`relative z-10 w-6 h-6 rounded-full flex items-center justify-center shrink-0 border-2 cursor-pointer hover:scale-110 transition-transform ${isCompleted ? 'bg-[#7c3aed] border-[#7c3aed] text-white' : isCurrent ? 'bg-[#7c3aed] border-white shadow-[0_0_0_4px_rgba(124,58,237,0.35)] text-white' : 'bg-[#1e1e36] border-white/15 hover:border-white/40'}`}>
-                        {isCompleted ? <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><path d="M5 13l4 4L19 7" /></svg> : isCurrent ? <div className="w-2 h-2 bg-white rounded-full" /> : null}
-                      </button>
+                      <div key={n} className="flex items-center shrink-0">
+                        <button onClick={() => goToPaso(n)} title={`Ir al paso ${n} de 11`} aria-label={`Ir al paso ${n} de 11`} className={`w-3 h-3 rounded-full shrink-0 border-2 flex items-center justify-center cursor-pointer hover:scale-110 transition-transform ${isCompleted ? 'bg-[#7c3aed] border-[#7c3aed]' : isCurrent ? 'bg-[#7c3aed] border-white shadow-[0_0_0_3px_rgba(124,58,237,0.35)]' : 'bg-[#1e1e36] border-white/15 hover:border-white/40'}`}>
+                          {isCompleted ? <svg width="7" height="7" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 13l4 4L19 7" /></svg> : isCurrent ? <div className="w-1 h-1 bg-white rounded-full" /> : null}
+                        </button>
+                        {n < 11 && <div className={`w-3 h-[2px] ${n < 9 ? 'bg-gradient-to-r from-[#2563eb] to-[#7c3aed]' : 'bg-white/10'}`} />}
+                      </div>
                     );
                   })}
                 </div>
@@ -2630,7 +2765,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
                   {Array.from({ length: 6 }, (_, i) => <button key={i} onClick={() => goToPaso(i + 6)} title={`Ir al paso ${i + 6} de 11`} aria-label={`Ir al paso ${i + 6} de 11`} className={`relative z-10 w-4 h-4 rounded-full cursor-pointer hover:scale-125 transition-transform ${i<4?'bg-[#7c3aed]':i===4?'bg-[#7c3aed] ring-2 ring-white':'bg-white/10'}`} />)}
                 </div>
               </div>
-              <button onClick={handleSaveTone} disabled={saving} className="w-full lg:w-auto bg-gradient-to-r from-[#1d4ed8] to-[#7c3aed] hover:from-[#1e40af] hover:to-[#6d28d9] text-white px-10 py-3.5 rounded-xl font-bold text-sm tracking-wider flex items-center justify-center gap-3 shadow-[0_8px_24px_rgba(124,58,237,0.4)] transition-all disabled:opacity-50 shrink-0">
+              <button onClick={handleSaveTone} disabled={saving} className="w-full lg:w-auto bg-gradient-to-r from-[#1d4ed8] to-[#7c3aed] hover:from-[#1e40af] hover:to-[#6d28d9] text-white px-14 py-4 rounded-xl font-extrabold text-[15px] tracking-wider flex items-center justify-center gap-3 shadow-[0_8px_24px_rgba(124,58,237,0.4)] transition-all disabled:opacity-50 shrink-0">
                 {saving ? 'Guardando...' : 'CONTINUAR'}
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12,5 19,12 12,19" /></svg>
               </button>
@@ -2670,15 +2805,15 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
 
         <div className="relative z-10 w-full max-w-[1120px] mx-auto px-4 lg:px-6 pt-4 pb-6 flex flex-col flex-1">
           {/* Logo */}
-          <div className="flex items-center justify-center gap-2 mb-3">
-            <img src="/focusia-logo2.png" alt={i18n.t('focusia_yg42')} className="w-7 h-7 object-contain" />
-            <span className="font-bold text-slate-800 text-xl tracking-tight">{i18n.t('focusia_yg42')}</span>
+          <div className="flex items-center justify-center gap-2 mb-3 -mt-3">
+            <img src="/focusia-logo2.png" alt={i18n.t('focusia_yg42')} className="w-15 h-15 object-contain" />
+            <span className="font-bold text-slate-800 text-3xl tracking-tight">{i18n.t('focusia_yg42')}</span>
           </div>
 
-          <h1 className="text-[32px] lg:text-[42px] font-extrabold text-center tracking-tight leading-tight">
+          <h1 className="text-[32px] lg:text-[42px] font-bold text-center tracking-tight leading-tight -mt-2">
             <span className="text-slate-900">{i18n.t('listo_eutc')}</span> <span className="text-[#1d2fdc] to-[#7c3aed]">{displayName}.</span>
           </h1>
-          <p className="text-center text-[13.5px] leading-[1.6] text-[#334155] mt-2 max-w-[560px] mx-auto">
+          <p className="text-center text-[13.5px] leading-[1.6] text-[#334155] mt-2 max-w-[580px] mx-auto">
             Tu sistema inicial ya está configurado.<br />
             Desde ahora Focusia te acompañará según estas preferencias,<br />
             y podrás modificarlas cuando quieras.
@@ -2688,7 +2823,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
           <div className="mt-8 grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-6 items-start">
             {/* Avatar card */}
             <div className="flex justify-center lg:justify-start">
-              <div className="w-[280px] rounded-2xl overflow-hidden shadow-[0_12px_40px_rgba(30,47,220,0.25)] border border-white/20 bg-[#1e1bff]">
+              <div className="w-[280px] rounded-xl overflow-hidden shadow-[0_12px_40px_rgba(30,47,220,0.25)] border border-white/20 bg-[#1e1bff] -mt-16">
                 <div className="relative h-[320px] overflow-hidden bg-[#1e1bff]">
                   <img src={avatarImg9} alt={avatarName9} className="absolute inset-0 w-full h-full object-cover object-top" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
                   <div className="absolute inset-0" style={{ background: 'radial-gradient(ellipse at 50% 30%, transparent 40%, rgba(30,27,255,0.35) 85%)' }} />
@@ -2708,7 +2843,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
             {/* 2x2 cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Intensidad */}
-              <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_2px_16px_rgba(0,0,0,0.06)] p-5 flex gap-4">
+              <div className="bg-white rounded-xl border border-slate-100 shadow-[0_2px_16px_rgba(0,0,0,0.06)] p-5 flex gap-4 h-20">
                 <div className="w-[68px] h-[68px] rounded-full bg-[#5b21b6] flex items-center justify-center shrink-0">
                   <svg width="36" height="36" viewBox="0 0 24 24" fill="none"><rect x="3" y="10" width="3" height="8" rx="1.5" fill="white" opacity="0.9" /><rect x="8" y="7" width="3" height="11" rx="1.5" fill="white" opacity="0.7" /><rect x="13" y="4" width="3" height="14" rx="1.5" fill="white" /><rect x="18" y="2" width="3" height="16" rx="1.5" fill="white" opacity="0.5" /></svg>
                 </div>
@@ -2720,7 +2855,7 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
               </div>
 
               {/* Activaciones */}
-              <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_2px_16px_rgba(0,0,0,0.06)] p-5 flex gap-4">
+              <div className="bg-white rounded-xl border border-slate-100 shadow-[0_2px_16px_rgba(0,0,0,0.06)] p-5 flex gap-4 h-40">
                 <div className="w-[68px] h-[68px] rounded-full bg-[#0f2f9d] flex flex-col items-center justify-center shrink-0 gap-1 py-2">
                      <img src="/icons-2.png" alt="" className="w-15 h-15" />
                   
@@ -2832,309 +2967,200 @@ const AVATAR_SCREENS = [3, 4, 5, 6, 7, 8, 9, 10];
     );
   }
 
-  // Screen 10: Onboarding finalizado + video + recomendaciones — pixel-faithful to photo
+  // Screen 10: Mi perfil — diseño PANTALLA OCHO (fondo blanco + ondas)
   if (screen === 10) {
-    const displayName10 = (userName || profile?.user_first_name || 'Don Roberto').trim() || 'Don Roberto';
+    const avatarKey10 = (avatar?.name || profile?.avatar_name || 'lia').toLowerCase();
+    const avatarMap10: Record<string, string> = {
+      ashley: '/avartars/Ashley.jpeg',
+      conrad: '/avartars/conrad.jpeg',
+      john: '/avartars/John.jpeg',
+      lia: '/avartars/Lia.jpeg',
+      monroe: '/avartars/Monroe.jpeg',
+      sophya: '/avartars/Sophya.jpeg',
+    };
+    const photoSrc10 = avatarPhoto || avatarMap10[avatarKey10] || '/avartars/Lia.jpeg';
+    const initial10 = (profileName || userName || 'U').trim().charAt(0).toUpperCase() || 'U';
+
     return (
-      <div className="min-h-screen bg-white font-montserrat relative overflow-hidden flex flex-col">
-        {/* Curvas laterales azules */}
-        <div className="fixed inset-0 pointer-events-none overflow-hidden">
-          <img src="/onda1.png" alt=""   />
-          <img src="/onda2.png" alt=""   />
+      <div className='min-h-screen bg-white font-montserrat relative overflow-hidden flex flex-col'>
+        <div className='absolute inset-0 pointer-events-none overflow-hidden'>
+          <img src='/onda1.png' alt='' draggable={false} style={{ height: '100dvh' }} className='absolute left-0 top-0 h-full w-auto object-cover opacity-100' />
+          <img src='/onda2.png' alt='' draggable={false} className='absolute right-0 top-0 h-full w-auto object-cover opacity-100' />
         </div>
 
-        <div className="relative z-10 w-full max-w-[1200px] mx-auto px-4 lg:px-8 pt-4 pb-6 flex flex-col flex-1">
-          {/* Top bar */}
-          <div className="flex items-center justify-between mb-4">
-            <button onClick={() => goTo(9)} className="flex items-center gap-2 px-4 py-2 rounded-full border border-slate-200 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50 transition-colors">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12,19 5,12 12,5" /></svg>
-              Volver
-            </button>
-            <div className="flex items-center gap-2">
-              <img src="/focusia-logo2.png" alt={i18n.t('focusia_yg42')} className="w-7 h-7 object-contain" />
-              <span className="font-bold text-slate-800 text-xl tracking-tight">{i18n.t('focusia_yg42')}</span>
+        <div className='relative z-10 w-full max-w-[600px] mx-auto px-4 pt-8 pb-8 flex flex-col flex-1 items-center'>
+          <div className='flex items-center gap-2'>
+            <img src='/focusia-logo2.png' alt='Focusia' className='w-8 h-8 object-contain' />
+            <span className='font-extrabold text-slate-900 text-2xl tracking-tight'>Focusia</span>
+          </div>
+
+          <h1 className='text-[30px] lg:text-[34px] font-extrabold text-slate-900 tracking-tight mt-3'>Mi perfil.</h1>
+          <p className='text-center text-[13px] leading-[1.55] text-slate-500 mt-2 max-w-[430px]'>
+            Puedes volver a “Mi perfil” desde tu foto de perfil,<br />en la esquina superior derecha del dashboard.
+          </p>
+
+          <div className='w-full max-w-[520px] mt-6 bg-white rounded-md border border-black-100 shadow-[0_8px_32px_rgba(15,23,42,0.08)] p-5'>
+            <div className='flex flex-col sm:flex-row gap-5 items-center sm:items-start'>
+              <div className='flex flex-col items-center gap-3 shrink-0'>
+                <div className='w-[110px] h-[110px] rounded-full overflow-hidden bg-slate-100 border border-slate-100'>
+                  {photoSrc10 ? (
+                    <img src={photoSrc10} alt='Foto de perfil' className='w-full h-full object-cover' onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
+                  ) : (
+                    <div className='w-full h-full flex items-center justify-center text-slate-400 text-2xl font-bold'>{initial10}</div>
+                  )}
+                </div>
+                <input ref={profileFileRef} type='file' accept='image/*' className='hidden' onChange={handleProfilePhoto} />
+                <button onClick={() => profileFileRef.current?.click()} className='px-4 py-2 rounded-lg border border-slate-200 bg-white text-slate-700 text-[12.5px] font-medium flex items-center gap-2 hover:bg-slate-50 transition-colors'>
+                  <svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'><path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' /><polyline points='17,8 12,3 7,8' /><line x1='12' y1='3' x2='12' y2='15' /></svg>
+                  Subir foto
+                </button>
+              </div>
+
+              <div className='flex-1 w-full space-y-3 min-w-0'>
+                <div>
+                  <label className='block text-[11px] text-slate-400 mb-1'>Nombre</label>
+                  <input value={profileName} onChange={(e) => setProfileName(e.target.value)} placeholder='Roberto' className='w-full px-3.5 py-2.5 rounded-lg border border-black-200 bg-white text-[13px] text-slate-800 focus:outline-none focus:border-[#7c3aed] transition-colors' />
+                </div>
+                <div>
+                  <label className='block text-[11px] text-slate-400 mb-1'>Correo electrónico</label>
+                  <input value={profileEmail} readOnly placeholder='roberto@ejemplo.com' className='w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white text-[13px] text-slate-800 focus:outline-none cursor-default' />
+                </div>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button className="w-9 h-9 rounded-full border border-slate-200 bg-white flex items-center justify-center text-slate-500 hover:text-slate-800 font-bold text-sm">?</button>
-              <button className="w-9 h-9 rounded-full border border-slate-200 bg-white flex items-center justify-center text-slate-500 hover:text-slate-800">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+
+            <div className='my-4 border-t border-slate-100' />
+            <div className='flex justify-center'>
+              <button onClick={handleLogout10} className='px-5 py-2.5 rounded-lg border border-red-200 bg-white text-red-500 text-[12.5px] font-semibold flex items-center gap-2 hover:bg-red-50 transition-colors'>
+                <svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2' strokeLinecap='round' strokeLinejoin='round'><path d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4' /><polyline points='16,17 21,12 16,7' /><line x1='21' y1='12' x2='9' y2='12' /></svg>
+                Cerrar sesión
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-6 items-start">
-            {/* LEFT */}
-            <div>
-              <p className="text-[13px] font-bold text-[#7c3aed]">{i18n.t('onboarding_finalizado')}</p>
-              <h1 className="text-[32px] lg:text-[44px] font-extrabold tracking-tight leading-tight mt-1 ml-10">
-                <span className="text-slate-900">{i18n.t('listo_eutc')}</span> <span className="text-[#1d2fdc]">{displayName10}.</span>
-              </h1>
-              <p className="text-[12.5px] leading-[1.65] text-[#1e1b4b] mt-3 ml-15 max-w-[560px]">
-                Tu sistema Focusia ya está configurado.<br />
-                Ahora conocerás tu Dashboard mediante una visita guiada<br />
-                para descubrir cómo se organiza tu planificación,<br />
-                tus avances y tus herramientas de apoyo.
-              </p>
+          <button onClick={handleContinuar10} disabled={savingProfile || saving} className='w-full max-w-[520px] mt-5 py-3.5 rounded-xl bg-gradient-to-r from-[#1d2fdc] to-[#7c3aed] text-white font-bold text-[15px] shadow-[0_8px_24px_rgba(29,47,220,0.35)] hover:shadow-[0_10px_28px_rgba(124,58,237,0.4)] transition-all disabled:opacity-50 flex items-center justify-center'>
+            {savingProfile ? 'Guardando...' : saving ? 'Finalizando...' : 'Continuar'}
+          </button>
 
-              {/* Video player — dark navy, video oculto hasta play */}
-              <div className="mt-6 rounded-2xl overflow-hidden bg-[#050518] border border-[#1e1b4b] shadow-[0_16px_48px_rgba(5,5,24,0.45)]">
-                <div className="relative aspect-video bg-[#070722] flex items-center justify-center overflow-hidden">
-                  <div className="absolute inset-0 pointer-events-none">
-                    <div className="absolute -right-10 top-0 w-[70%] h-[140%] rounded-[50%] border border-[#7c3aed]/30" style={{ transform: 'rotate(-18deg)' }} />
-                    <div className="absolute -right-6 top-10 w-[55%] h-[120%] rounded-[50%] border border-[#2563eb]/25" style={{ transform: 'rotate(-18deg)' }} />
-                    <div className="absolute inset-0" style={{ background: 'radial-gradient(ellipse at 70% 40%, rgba(124,58,237,0.22) 0%, transparent 60%)' }} />
-                  </div>
-                  <video ref={videoRef} src="/focusia_intro.mp4" className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'}`} playsInline preload="metadata" onClick={(e) => { const v = e.currentTarget; if (v.paused) v.play().catch(()=>{}); else v.pause(); }} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onError={(e) => { (e.target as HTMLVideoElement).style.display = 'none'; }} />
-                  <div className={`absolute inset-0 flex flex-col items-center justify-center ${isPlaying ? 'pointer-events-none opacity-0' : 'opacity-100'} transition-opacity duration-300`} style={{ background: 'radial-gradient(ellipse at 50% 60%, rgba(30,27,255,0.25) 0%, transparent 70%)' }}>
-                    <div className="flex items-center gap-3">
-                      <img src="/focussia.png" alt="" className="w-12 h-12 object-contain" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
-                      <span className="text-white text-[38px] font-bold tracking-tight">{i18n.t('focusia_yg42')}</span>
-                    </div>
-                    <p className="text-white/80 text-[15px] mt-2">{i18n.t('planifica_con_proposito_vive_con_enfoque')}</p>
-                  </div>
-                  {!isPlaying && (
-                    <button onClick={() => { videoRef.current?.play().catch(()=>{}); }} className="absolute inset-0 m-auto w-14 h-14 rounded-full bg-white/15 border border-white/30 backdrop-blur flex items-center justify-center hover:bg-white/25 transition-colors z-10">
-                      <svg width="22" height="22" viewBox="0 0 24 24" fill="white"><polygon points="6,4 20,12 6,20" /></svg>
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center gap-3 px-4 py-2.5 bg-[#0a0a24] border-t border-white/10">
-                  <button onClick={() => { if (videoRef.current) { if (videoRef.current.paused) videoRef.current.play().catch(()=>{}); else videoRef.current.pause(); } }} className="text-white hover:text-white/70">
-                    {isPlaying ? <svg width="18" height="18" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg> : <svg width="18" height="18" viewBox="0 0 24 24" fill="white"><polygon points="6,4 20,12 6,20" /></svg>}
+          {error && <div className='mt-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3 w-full max-w-[520px]'>{error}</div>}
+
+          <div className='mt-5 flex items-center justify-center flex-wrap'>
+            {Array.from({ length: 11 }, (_, i) => {
+              const n = i + 1;
+              const isCompleted = n < 10;
+              const isCurrent = n === 10;
+              return (
+                <div key={n} className='flex items-center'>
+                  <button onClick={() => goToPaso(n)} title={'Ir al paso ' + n + ' de 11'} aria-label={'Ir al paso ' + n + ' de 11'} className={'w-3 h-3 rounded-full shrink-0 border-2 flex items-center justify-center cursor-pointer hover:scale-110 transition-transform ' + (isCompleted ? 'bg-[#1d2fdc] border-[#1d2fdc]' : isCurrent ? 'bg-[#7c3aed] border-[#7c3aed] shadow-[0_0_0_3px_rgba(124,58,237,0.3)]' : 'bg-white border-slate-300')}>
+                    {isCompleted ? <svg width='7' height='7' viewBox='0 0 24 24' fill='none' stroke='white' strokeWidth='4' strokeLinecap='round' strokeLinejoin='round'><path d='M5 13l4 4L19 7' /></svg> : null}
                   </button>
-                  <span className="text-white/70 text-xs font-medium whitespace-nowrap">0:00 / 0:15</span>
-                  <div className="flex-1 h-[3px] bg-white/15 rounded-full relative overflow-hidden">
-                    <div className="absolute left-0 top-0 h-full w-[8%] bg-gradient-to-r from-[#7c3aed] to-[#2563eb] rounded-full" />
-                    <div className="absolute left-[8%] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#7c3aed] shadow" />
-                  </div>
-                  <button className="text-white/70 hover:text-white"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><polygon points="11,5 6,9 2,9 2,15 6,15 11,19" fill="currentColor" stroke="none" /><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" /></svg></button>
-                  <button className="text-white/70 hover:text-white"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg></button>
-                  <button className="text-white/70 hover:text-white"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" /></svg></button>
+                  {n < 11 && <div className={'w-3 h-[2px] ' + (n < 10 ? 'bg-[#1d2fdc]' : 'bg-slate-200')} />}
                 </div>
-              </div>
-              <div className="mt-3 flex items-center gap-2 text-[#1e1b4b]">
-                <span className="w-5 h-5 rounded-full border border-[#7c3aed] text-[#7c3aed] flex items-center justify-center text-xs font-bold shrink-0">{i18n.t('i')}</span>
-                <p className="text-[12.5px]">{i18n.t('este_video_dura_aproximadamente_15_segun')}</p>
-              </div>
-              {error && <div className="mt-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3">{error}</div>}
-            </div>
-
-            {/* RIGHT */}
-            <div className="space-y-4">
-              <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_4px_24px_rgba(0,0,0,0.07)] p-5 border-l-4 border-l-[#7c3aed]">
-                <div className="flex gap-3">
-                  <div className="w-12 h-12 rounded-full bg-[#f0edff] flex items-center justify-center shrink-0">
-                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="1.6"><rect x="2" y="4" width="20" height="12" rx="2" /><path d="M2 20h20" /><rect x="9" y="16" width="6" height="2" rx="1" fill="#7c3aed" stroke="none" /></svg>
-                  </div>
-                  <div>
-                    <p className="text-[14px] font-bold text-[#7c3aed] leading-tight">{i18n.t('recomendacion_de_uso')}<br />{i18n.t('en_computador')}</p>
-                    <p className="text-[12px] leading-[1.55] text-slate-600 mt-1.5">Para tener una visión completa de tu Dashboard, te recomendamos realizar esta primera visita guiada desde un computador.</p>
-                  </div>
-                </div>
-                <div className="my-3 border-t border-slate-100" />
-                <p className="text-[12px] leading-[1.55] text-slate-500">El dashboard de Focusia tiene una estructura visual amplia. Para comprenderlo por primera vez, es mejor verlo en pantalla grande.<br />{i18n.t('el_computador_permite_observar_con_mayor')}</p>
-                <div className="mt-3 grid grid-cols-4 gap-2">
-                  {[
-                    { label: 'Secciones principales', color: '#2563eb', icon: <><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></> },
-                    { label: 'Distribución del dashboard', color: '#7c3aed', icon: <><rect x="3" y="3" width="18" height="5" rx="1" /><rect x="3" y="10" width="8" height="11" rx="1" /><rect x="13" y="10" width="8" height="11" rx="1" /></> },
-                    { label: 'Herramientas disponibles', color: '#16a34a', icon: <><rect x="2" y="7" width="20" height="13" rx="2" /><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></> },
-                    { label: 'Relación entre módulos', color: '#f97316', img: '/puzzle.png' }
-                  ].map((m: any, i) => (
-                    <div key={i} className="bg-slate-50/80 border border-slate-100 rounded-xl px-1.5 py-2.5 flex flex-col items-center text-center">
-                      {m.img ? (
-                        <img src={m.img} alt={m.label} className="w-[22px] h-[22px] object-contain" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
-                      ) : (
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={m.color} strokeWidth="1.6">{m.icon}</svg>
-                      )}
-                      <p className="text-[9.5px] leading-[1.3] text-slate-600 font-medium mt-1.5">{m.label}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_4px_24px_rgba(0,0,0,0.07)] p-5 border-l-4 border-l-[#2563eb]">
-                <div className="flex gap-3">
-                  <div className="w-12 h-12 rounded-full bg-[#eef2ff] flex items-center justify-center shrink-0">
-                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1d2fdc" strokeWidth="1.6"><rect x="7" y="2" width="10" height="20" rx="2.5" /><line x1="11" y1="19" x2="13" y2="19" /></svg>
-                  </div>
-                  <div>
-                    <p className="text-[14px] font-bold text-[#5b21b6] leading-tight">{i18n.t('uso_desde_celular_o_tablet')}</p>
-                    <p className="text-[12px] leading-[1.55] text-slate-600 mt-1.5">{i18n.t('si_estas_usando_un_celular_o_una_tablet_')}</p>
-                  </div>
-                </div>
-                <div className="mt-4 flex items-center justify-center gap-4">
-                  <img src="/arrow-1.png" alt=""  className='w-6 h-10'/>
-                  <div className="w-[160px] h-[64px] rounded-xl bg-[#050518] border border-[#1e1b4b] flex items-center justify-center gap-2 shadow-lg">
-                    <img src="/focussia.png" alt="" className="w-6 h-6 object-contain" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
-                    <span className="text-white font-bold text-lg">{i18n.t('focusia_yg42')}</span>
-                  </div>
-                  <img src="/arrow-2.png" alt=""  className='w-6 h-10'/>
-                </div>
-                <div className="mt-4 bg-[#f6f4ff] rounded-xl px-4 py-3 flex gap-2.5 items-start">
-                  <span className="w-6 h-6 rounded-full border-2 border-[#7c3aed] text-[#7c3aed] flex items-center justify-center shrink-0 mt-0.5"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 13l4 4L19 7" /></svg></span>
-                  <p className="text-[12px] leading-[1.5] text-[#5b21b6]">{i18n.t('puedes_continuar_desde_cualquier_disposi')}<br />{i18n.t('esto_no_bloquea_tu_acceso_a_focusia')}</p>
-                </div>
-              </div>
-            </div>
+              );
+            })}
           </div>
+          <p className='text-center text-[12px] text-slate-500 mt-2'>Paso 10 de 11</p>
 
-          {/* Dashed separator */}
-          <div className="mt-8 border-t border-dashed border-slate-200" />
-
-          {/* Footer */}
-          <div className="mt-5 flex flex-col lg:flex-row items-center justify-between gap-4">
-            <button onClick={() => goTo(9)} className="w-full lg:w-auto px-6 py-3 rounded-xl border border-[#7c3aed] bg-white text-[#5b21b6] font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#f5f3ff] transition-colors">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12,19 5,12 12,5" /></svg>
-              Volver
-            </button>
-            <div className="flex flex-col items-center gap-1.5">
-              <div className="flex items-center gap-0 w-full max-w-[380px]">
-                {Array.from({ length: 11 }, (_, i) => {
-                  const n = i + 1;
-                  const isCompleted = n < 10;
-                  const isCurrent = n === 10;
-                  return (
-                    <div key={n} className="flex-1 flex items-center">
-                      <div className={`w-4 h-4 lg:w-5 lg:h-5 rounded-full shrink-0 border-2 flex items-center justify-center ${isCompleted ? 'bg-[#5b21b6] border-[#5b21b6]' : isCurrent ? 'bg-[#5b21b6] border-[#5b21b6] text-white text-[9px] font-bold' : 'bg-white border-slate-300'}`}>
-                        {isCompleted ? <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3"><path d="M5 13l4 4L19 7" /></svg> : isCurrent ? <span>10</span> : null}
-                      </div>
-                      {n < 11 && <div className={`flex-1 h-[2px] mx-0.5 ${n < 10 ? 'bg-[#5b21b6]' : 'bg-slate-200'}`} />}
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="text-xs text-slate-600 font-medium">{i18n.t('paso_10_de_11')}</p>
-            </div>
-            <button onClick={handleComplete} disabled={saving} className="w-full lg:w-auto px-7 py-3.5 rounded-xl bg-gradient-to-r from-[#1d2fdc] to-[#7c3aed] text-white font-bold text-[14px] flex items-center justify-center gap-3 shadow-[0_8px_20px_rgba(29,47,220,0.35)] hover:shadow-[0_10px_24px_rgba(124,58,237,0.4)] transition-all disabled:opacity-50 whitespace-nowrap">
-              {saving ? 'Finalizando...' : 'Continuar a la visita guiada'}
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12,5 19,12 12,19" /></svg>
-            </button>
-          </div>
-
-          <div className="mt-5 flex justify-center">
-            <div className="inline-flex items-center gap-2 bg-[#f1f0ff] rounded-full px-4 py-2">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5b21b6" strokeWidth="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><polyline points="9,12 11,14 15,10" /></svg>
-              <span className="text-[11.5px] text-slate-600">{i18n.t('tu_informacion_esta_protegida_y_sincroni_wau7')}</span>
-            </div>
+          <div className='mt-4 flex items-center gap-2'>
+            <svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#7c3aed' strokeWidth='2'><path d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' /><polyline points='9,12 11,14 15,10' /></svg>
+            <span className='text-[11.5px] text-slate-600'>Tu información está protegida y sincronizada en todos los dispositivos.</span>
           </div>
         </div>
       </div>
     );
   }
-
-  // Screen 11: Cómo iniciar visita guiada — pixel-faithful to photo (Paso 11 de 11, 3 cards)
+  // Screen 11: ¡Listo! + video de bienvenida — diseño (fondo blanco + ondas)
   if (screen === 11) {
     const displayName11 = (userName || profile?.user_first_name || 'Don Roberto').trim() || 'Don Roberto';
     return (
-      <div className="min-h-screen bg-white font-montserrat relative overflow-hidden flex flex-col">
-        <div className="absolute inset-0 pointer-events-none overflow-hidden">
-          <img src="/onda1.png" alt="" draggable={false} style={{ height: '100dvh' }} className="absolute left-0 top-0 h-full w-auto object-cover"  />
-          <img src="/onda2.png" alt="" draggable={false} className="absolute right-0 top-0 h-full w-auto object-cover mt-4"  />
+      <div className='min-h-screen bg-white font-montserrat relative overflow-hidden flex flex-col'>
+        <div className='absolute inset-0 pointer-events-none overflow-hidden'>
+          <img src='/onda1.png' alt='' draggable={false} style={{ height: '100dvh' }} className='absolute left-0 top-0 h-full w-auto object-cover opacity-100' />
+          <img src='/onda2.png' alt='' draggable={false} className='absolute right-0 top-0 h-full w-auto object-cover opacity-100' />
         </div>
 
-        <div className="relative z-10 w-full max-w-[1100px] mx-auto px-4 lg:px-8 pt-4 pb-6 flex flex-col flex-1">
-          <div className="flex items-center justify-between mb-6">
-            <button onClick={() => goTo(10)} className="flex items-center gap-2 px-4 py-2 rounded-full border border-slate-200 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50 transition-colors">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12,19 5,12 12,5" /></svg>
-              Volver
-            </button>
-            <div className="flex items-center gap-2">
-              <img src="/focusia-logo2.png" alt={i18n.t('focusia_yg42')} className="w-7 h-7 object-contain" />
-              <span className="font-bold text-slate-800 text-xl tracking-tight">{i18n.t('focusia_yg42')}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button className="w-9 h-9 rounded-full border border-slate-200 bg-white flex items-center justify-center text-slate-500 font-bold text-sm">?</button>
-              <button className="w-9 h-9 rounded-full border border-slate-200 bg-white flex items-center justify-center text-slate-500">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
-              </button>
-            </div>
+        <div className='relative z-10 w-full max-w-[600px] mx-auto px-4 pt-8 pb-8 flex flex-col flex-1 items-center'>
+          <div className='flex items-center gap-2'>
+            <img src='/focusia-logo2.png' alt='Focusia' className='w-8 h-8 object-contain' />
+            <span className='font-extrabold text-slate-900 text-2xl tracking-tight'>Focusia</span>
           </div>
 
-          <h1 className="text-[32px] lg:text-[44px] font-extrabold text-center tracking-tight leading-tight">
-            <span className="text-slate-900">{i18n.t('listo_2u0k')}</span> <span className="text-[#1d2fdc]">{displayName11}!</span>
+          <h1 className='text-[30px] lg:text-[36px] font-extrabold tracking-tight leading-tight mt-3 text-center'>
+            <span className='text-[#1d2fdc]'>¡Listo, </span>
+            <span className='bg-gradient-to-r from-[#7c3aed] to-[#a855f7] bg-clip-text text-transparent'>{displayName11}!</span>
           </h1>
-          <p className="text-center text-[13.5px] leading-[1.65] text-[#334155] mt-3 max-w-[640px] mx-auto">
-            Tu sistema Focusia ya está configurado.<br />
-            Ahora iniciamos tu primera visita guiada para que descubras cómo se organiza tu planificación, tus avances y todas las herramientas de apoyo.
+          <p className='text-center text-[13px] leading-[1.6] text-slate-500 mt-2'>
+            Tu espacio en Focusia ya está preparado.<br />Recorre la aplicación paso a paso con tu avatar.
           </p>
-          <p className="text-center text-[15px] font-bold text-slate-900 mt-4">{i18n.t('como_quieres_iniciar_tu_visita_guiada')}</p>
-          {error && <div className="mt-4 max-w-[640px] mx-auto w-full bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3">{error}</div>}
 
-          <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-5 max-w-[960px] mx-auto w-full">
-            {/* Card 1 — este dispositivo */}
-            <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-6 flex flex-col items-center text-center">
-              <div className="w-[88px] h-[88px] rounded-full bg-[#f0edff] flex items-center justify-center mb-4 relative">
-                  <img src="/arrow-1.png" alt=""  className='w-6 h-10'/>
-                                  <svg width="60" height="44" viewBox="0 0 24 24" fill="none" stroke="#5b21b6" strokeWidth="1.7"><rect x="8" y="3" width="8" height="18" rx="2" /><line x1="11" y1="18" x2="13" y2="18" /></svg>
-
-                  <img src="/arrow-2.png" alt=""  className='w-6 h-10'/>
+          {/* Video de bienvenida */}
+          <div className='w-full max-w-[520px] mt-6 rounded-2xl overflow-hidden bg-[#050518] border border-[#1e1b4b] shadow-[0_16px_48px_rgba(5,5,24,0.45)]'>
+            <div className='relative aspect-video bg-[#070722] flex items-center justify-center overflow-hidden'>
+              <div className='absolute inset-0 pointer-events-none'>
+                <div className='absolute -right-10 top-0 w-[70%] h-[140%] rounded-[50%] border border-[#7c3aed]/30' style={{ transform: 'rotate(-18deg)' }} />
+                <div className='absolute -right-6 top-10 w-[55%] h-[120%] rounded-[50%] border border-[#2563eb]/25' style={{ transform: 'rotate(-18deg)' }} />
+                <div className='absolute inset-0' style={{ background: 'radial-gradient(ellipse at 70% 40%, rgba(124,58,237,0.22) 0%, transparent 60%)' }} />
               </div>
-              <p className="text-[17px] font-extrabold text-[#1d2fdc] leading-tight">{i18n.t('continuar_desde')}<br />{i18n.t('este_dispositivo')}</p>
-              <p className="text-[12.5px] leading-[1.55] text-slate-600 mt-3 flex-1">{i18n.t('comienza_la_visita_guiada_desde')}<br />{i18n.t('tu_celular_o_tablet')}</p>
-              <button onClick={handleStartTour} disabled={saving} className="mt-6 w-full py-3 rounded-xl bg-gradient-to-r from-[#1d2fdc] to-[#7c3aed] text-white font-semibold text-[14px] flex items-center justify-center gap-3 shadow-[0_8px_20px_rgba(29,47,220,0.3)] hover:shadow-[0_10px_24px_rgba(124,58,237,0.4)] transition-all disabled:opacity-50">
-                {saving ? 'Iniciando...' : 'Continuar'}
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12,5 19,12 12,19" /></svg>
-              </button>
+              <video ref={videoRef} src='/focusia_intro.mp4' className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'}`} playsInline preload='metadata' onClick={(e) => { const v = e.currentTarget; if (v.paused) v.play().catch(()=>{}); else v.pause(); }} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onError={(e) => { (e.target as HTMLVideoElement).style.display = 'none'; }} />
+              <div className={`absolute inset-0 flex flex-col items-center justify-center ${isPlaying ? 'pointer-events-none opacity-0' : 'opacity-100'} transition-opacity duration-300`} style={{ background: 'radial-gradient(ellipse at 50% 60%, rgba(30,27,255,0.25) 0%, transparent 70%)' }}>
+                <div className='flex items-center gap-3'>
+                  <img src='/focussia.png' alt='' className='w-12 h-12 object-contain' onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+                  <span className='text-white text-[34px] font-bold tracking-tight'>Focusia</span>
+                </div>
+                <p className='text-white/80 text-[13px] mt-2'>Planifica con propósito. Vive con enfoque.</p>
+              </div>
+              {!isPlaying && (
+                <button onClick={() => { videoRef.current?.play().catch(()=>{}); }} className='absolute inset-0 m-auto w-14 h-14 rounded-full bg-white/15 border border-white/30 backdrop-blur flex items-center justify-center hover:bg-white/25 transition-colors z-10'>
+                  <svg width='22' height='22' viewBox='0 0 24 24' fill='white'><polygon points='6,4 20,12 6,20' /></svg>
+                </button>
+              )}
             </div>
-
-            {/* Card 2 — computador */}
-            <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-6 flex flex-col items-center text-center">
-              <div className="w-[88px] h-[88px] rounded-full bg-[#eef4ff] flex items-center justify-center mb-4">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="1.7"><rect x="3" y="5" width="18" height="11" rx="1.5" /><path d="M2 19h20" /><path d="M9 19l1-3M15 19l-1-3" /></svg>
-              </div>
-              <p className="text-[17px] font-extrabold text-[#2563eb] leading-tight">{i18n.t('ya_estoy_en')}<br />{i18n.t('computador')}</p>
-              <p className="text-[12.5px] leading-[1.55] text-slate-600 mt-3 flex-1">{i18n.t('explora_el_dashboard_en_pantalla_grande_')}</p>
-              <button onClick={handleStartTour} disabled={saving} className="mt-6 w-full py-3 rounded-xl border border-[#2563eb] bg-white text-[#2563eb] font-semibold text-[14px] flex items-center justify-center gap-3 hover:bg-[#eff6ff] transition-all disabled:opacity-50">
-                {saving ? 'Iniciando...' : 'Iniciar visita'}
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12,5 19,12 12,19" /></svg>
+            <div className='flex items-center gap-3 px-4 py-2.5 bg-[#0a0a24] border-t border-white/10'>
+              <button onClick={() => { if (videoRef.current) { if (videoRef.current.paused) videoRef.current.play().catch(()=>{}); else videoRef.current.pause(); } }} className='text-white hover:text-white/70'>
+                {isPlaying ? <svg width='18' height='18' viewBox='0 0 24 24' fill='white'><rect x='6' y='4' width='4' height='16' rx='1' /><rect x='14' y='4' width='4' height='16' rx='1' /></svg> : <svg width='18' height='18' viewBox='0 0 24 24' fill='white'><polygon points='6,4 20,12 6,20' /></svg>}
               </button>
-            </div>
-
-            {/* Card 3 — más tarde */}
-            <div className="bg-white rounded-2xl border border-slate-100 shadow-[0_4px_24px_rgba(0,0,0,0.06)] p-6 flex flex-col items-center text-center">
-              <div className="w-[88px] h-[88px] rounded-full bg-[#eef7ee] flex items-center justify-center mb-4">
-                <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="1.8"><circle cx="12" cy="12" r="8.5" /><polyline points="12,8 12,12 15.5,13.5" /></svg>
+              <span className='text-white/70 text-xs font-medium whitespace-nowrap'>0:00 / 0:15</span>
+              <div className='flex-1 h-[3px] bg-white/15 rounded-full relative overflow-hidden'>
+                <div className='absolute left-0 top-0 h-full w-[8%] bg-gradient-to-r from-[#7c3aed] to-[#2563eb] rounded-full' />
+                <div className='absolute left-[8%] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#7c3aed] shadow' />
               </div>
-              <p className="text-[17px] font-extrabold text-[#15803d] leading-tight">{i18n.t('lo_hare')}<br />{i18n.t('mas_tarde')}</p>
-              <p className="text-[12.5px] leading-[1.55] text-slate-600 mt-3 flex-1">{i18n.t('puedes_comenzar_la_visita_guiada_cuando_')}</p>
-              <button onClick={handleDeferTour} disabled={saving} className="mt-6 w-full py-3 rounded-xl border border-[#16a34a] bg-white text-[#15803d] font-semibold text-[14px] flex items-center justify-center gap-3 hover:bg-[#f0fdf4] transition-all disabled:opacity-50">
-                {saving ? 'Guardando...' : 'Más tarde'}
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12,5 19,12 12,19" /></svg>
-              </button>
+              <button className='text-white/70 hover:text-white'><svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8'><polygon points='11,5 6,9 2,9 2,15 6,15 11,19' fill='currentColor' stroke='none' /><path d='M15.5 8.5a5 5 0 0 1 0 7' /></svg></button>
+              <button className='text-white/70 hover:text-white'><svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8'><circle cx='12' cy='12' r='3' /><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1 0 2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z' /></svg></button>
+              <button className='text-white/70 hover:text-white'><svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8'><path d='M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3' /></svg></button>
             </div>
           </div>
 
-          <div className="mt-8 border-t border-dashed border-slate-200" />
-          <div className="mt-5 flex flex-col items-center gap-1.5">
-            <div className="flex items-center w-full max-w-[560px]">
-              {Array.from({ length: 11 }, (_, i) => {
-                const n = i + 1;
-                const isCompleted = n < 11;
-                const isCurrent = n === 11;
-                return (
-                  <div key={n} className="flex-1 flex items-center">
-                    <div className={`w-4 h-4 lg:w-5 lg:h-5 rounded-full shrink-0 border-2 flex items-center justify-center ${isCompleted ? 'bg-[#1d2fdc] border-[#1d2fdc]' : isCurrent ? 'bg-[#1d2fdc] border-[#1d2fdc] text-white text-[9px] font-bold' : 'bg-white border-slate-300'}`}>
-                      {isCompleted ? <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3"><path d="M5 13l4 4L19 7" /></svg> : isCurrent ? <span>11</span> : null}
-                    </div>
-                    {n < 11 && <div className={`flex-1 h-[2px] mx-0.5 ${n < 11 ? 'bg-[#1d2fdc]' : 'bg-slate-200'}`} />}
-                  </div>
-                );
-              })}
-            </div>
-            <p className="text-xs text-slate-600 font-medium mt-1">{i18n.t('paso_11_de_11')}</p>
-          </div>
+          <button onClick={handleStartTour} disabled={saving} className='w-full max-w-[520px] mt-5 py-3.5 rounded-xl bg-gradient-to-r from-[#1d2fdc] to-[#7c3aed] text-white font-bold text-[15px] shadow-[0_8px_24px_rgba(29,47,220,0.35)] hover:shadow-[0_10px_28px_rgba(124,58,237,0.4)] transition-all disabled:opacity-50 flex items-center justify-center gap-3'>
+            {saving ? 'Iniciando...' : 'Iniciar visita guiada'}
+            <svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='2.5'><line x1='5' y1='12' x2='19' y2='12' /><polyline points='12,5 19,12 12,19' /></svg>
+          </button>
 
-          <div className="mt-4 flex justify-center">
-            <div className="inline-flex items-center gap-2 bg-[#f1f0ff] rounded-full px-4 py-2">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5b21b6" strokeWidth="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><polyline points="9,12 11,14 15,10" /></svg>
-              <span className="text-[11.5px] text-slate-600">{i18n.t('tu_informacion_esta_protegida_y_sincroni_wau7')}</span>
-            </div>
+          {error && <div className='mt-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3 w-full max-w-[520px]'>{error}</div>}
+
+          <div className='mt-5 flex items-center justify-center flex-wrap'>
+            {Array.from({ length: 11 }, (_, i) => {
+              const n = i + 1;
+              const isCompleted = n < 11;
+              const isCurrent = n === 11;
+              return (
+                <div key={n} className='flex items-center'>
+                  <button onClick={() => goToPaso(n)} title={'Ir al paso ' + n + ' de 11'} aria-label={'Ir al paso ' + n + ' de 11'} className={'w-3 h-3 rounded-full shrink-0 border-2 flex items-center justify-center cursor-pointer hover:scale-110 transition-transform ' + (isCompleted ? 'bg-[#1d2fdc] border-[#1d2fdc]' : isCurrent ? 'bg-[#7c3aed] border-[#7c3aed] shadow-[0_0_0_3px_rgba(124,58,237,0.3)]' : 'bg-white border-slate-300')}>
+                    {isCompleted ? <svg width='7' height='7' viewBox='0 0 24 24' fill='none' stroke='white' strokeWidth='4' strokeLinecap='round' strokeLinejoin='round'><path d='M5 13l4 4L19 7' /></svg> : null}
+                  </button>
+                  {n < 11 && <div className={'w-3 h-[2px] ' + (n < 11 ? 'bg-[#1d2fdc]' : 'bg-slate-200')} />}
+                </div>
+              );
+            })}
+          </div>
+          <p className='text-center text-[12px] text-slate-500 mt-2'>Paso 11 de 11</p>
+
+          <div className='mt-4 flex items-center gap-2'>
+            <svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#7c3aed' strokeWidth='2'><path d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' /><polyline points='9,12 11,14 15,10' /></svg>
+            <span className='text-[11.5px] text-slate-600'>Tu información está protegida y sincronizada en todos los dispositivos.</span>
           </div>
         </div>
       </div>
     );
   }
-
   return null;
 }
 

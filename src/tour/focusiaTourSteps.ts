@@ -52,18 +52,11 @@ export const FOCUSIA_TOUR_STEPS: FocusiaTourStep[] = [
       'Este es tu Kanban Backlog. Aquí puedes ordenar tareas, ideas o acciones pendientes antes de decidir cuándo ejecutarlas. Te ayuda a no perder nada importante y a mantener tu planificación más limpia.',
   },
   {
-    id: 'objetivo_semana',
+    id: 'mision_semanal',
     element: '#tour-mision-semanal',
-    title: 'OBJETIVO DE LA SEMANA',
+    title: 'MI MISIÓN SEMANAL',
     description:
-      'Este es tu Objetivo de la Semana. Aquí defines el foco principal que guiará tus próximos días, para que tus acciones no se dispersen y sigan conectadas con tu objetivo mensual.',
-  },
-  {
-    id: 'mision_hoy',
-    element: '#tour-mision-semanal',
-    title: 'MI MISIÓN DE HOY',
-    description:
-      'Esta es tu Misión de Hoy. Aquí eliges la acción más importante del día: esa tarea que realmente mueve tu avance y que conecta con lo que tú mismo definiste como prioridad.',
+      'Esta es tu Misión Semanal. Aquí defines el foco principal que guiará tus próximos días, para que tus acciones no se dispersen y sigan conectadas con tu objetivo mensual.',
   },
   {
     id: 'agenda_diaria',
@@ -145,9 +138,9 @@ export const FOCUSIA_TOUR_STEPS: FocusiaTourStep[] = [
   {
     id: 'medicamentos',
     element: '#tour-suplementos-btn',
-    title: 'MEDICAMENTOS',
+    title: 'SUPLEMENTOS Y MEDICAMENTOS',
     description:
-      'Este es tu espacio de Medicamentos. Aquí puedes registrar recordatorios relacionados con tu cuidado personal, para que Focusia te ayude a no olvidar acciones importantes de salud que tú mismo hayas definido.',
+      'Este es tu espacio de Suplementos y Medicamentos. Aquí puedes registrar recordatorios relacionados con tu cuidado personal, para que Focusia te ayude a no olvidar acciones importantes de salud que tú mismo hayas definido.',
   },
   {
     id: 'cumpleanos',
@@ -159,9 +152,9 @@ export const FOCUSIA_TOUR_STEPS: FocusiaTourStep[] = [
   {
     id: 'focus',
     element: '#tour-focus-btn',
-    title: 'FOCUS',
+    title: 'ENFOQUE PRO',
     description:
-      'Este es tu espacio Focus. Aquí puedes volver a centrarte en lo importante, recuperar claridad y dirigir tu atención hacia aquello que realmente necesita tu enfoque en este momento.',
+      'Este es tu espacio Enfoque Pro. Aquí puedes volver a centrarte en lo importante, recuperar claridad y dirigir tu atención hacia aquello que realmente necesita tu enfoque en este momento.',
   },
   {
     id: 'clima_comuna',
@@ -173,15 +166,50 @@ export const FOCUSIA_TOUR_STEPS: FocusiaTourStep[] = [
   {
     id: 'notas',
     element: '#tour-notas',
-    title: 'KEEP / BLOCK DE NOTAS',
+    title: 'BLOCK DE NOTAS',
     description:
       'Este es tu block de notas. Aquí puedes guardar ideas, apuntes o información rápida para no perder nada importante y mantener tu mente más despejada.',
   },
   {
     id: 'bienestar_complementario',
     element: '#tour-humor',
-    title: 'HUMOR / EJERCICIOS / HOBBIES / VIAJES / DIVERSIÓN / REFLEXIÓN',
+    title: 'CENTRO DE INSPIRACIÓN',
     description:
-      'Estos espacios te ayudan a cuidar tu bienestar y tu vida personal. Aquí puedes organizar momentos de humor, ejercicio, hobbies, viajes, diversión y reflexión, para que tu planificación no solo sea productiva, sino también significativa.',
+      'Este es el Centro de Inspiración. Aquí encontrarás recursos para enriquecer tu tiempo personal, fortalecer tu Tribu o inspirar momentos especiales para todas las áreas de tu vida.',
   },
 ];
+
+// Enlace/CTA por paso de la visita guiada (§19): lleva al usuario al módulo
+// para completarlo y registra el módulo como visitado en el backend.
+// `to` es la ruta interna; si no hay ruta, el CTA cierra el tour sobre el widget ya resaltado.
+export interface TourModuleLink {
+  module: string;
+  label: string;
+  to?: string;
+}
+
+export const TOUR_MODULE_LINKS: Record<string, TourModuleLink> = {
+  rueda: { module: 'rueda', to: '/app/rueda', label: 'Hacer mi diagnóstico' },
+  anual: { module: 'anual', to: '/app/anual', label: 'Definir mi meta anual' },
+  mensual: { module: 'mensual', to: '/app/mensual', label: 'Establecer mis metas mensuales' },
+  semanal: { module: 'semanal', label: 'Comenzar a planificar mi semana' },
+  kanban_backlog: { module: 'kanban_backlog', label: 'Comenzar a organizar mi backlog' },
+  mision_semanal: { module: 'mision_semanal', label: 'Definir mi misión semanal' },
+  agenda_diaria: { module: 'agenda_diaria', label: 'Organizar mi día' },
+  time_blocking: { module: 'time_blocking', label: 'Bloquear mi tiempo' },
+  wip_status: { module: 'wip_status', label: 'Ver mi avance' },
+  fechas_importantes: { module: 'fechas_importantes', label: 'Registrar mis fechas' },
+  acciones_delegar: { module: 'acciones_delegar', to: '/app/delegar', label: 'Delegar acciones' },
+  gratitud: { module: 'gratitud', label: 'Registrar mi gratitud de hoy' },
+  coaching: { module: 'coaching', to: '/app/coaching', label: 'Ir a Coaching' },
+  tribu: { module: 'tribu', to: '/app/tribu', label: 'Conectar con mi Tribu' },
+  cursos: { module: 'cursos', to: '/app/cursos', label: 'Ver mis cursos' },
+  rrss: { module: 'rrss', to: '/app/redes', label: 'Organizar mis redes' },
+  cuentas: { module: 'cuentas', to: '/app/cuentas', label: 'Organizar mis cuentas' },
+  medicamentos: { module: 'medicamentos', to: '/app/suplementos', label: 'Registrar suplementos' },
+  cumpleanos: { module: 'cumpleanos', label: 'Registrar cumpleaños' },
+  focus: { module: 'focus', to: '/app/focus', label: 'Iniciar modo Focus' },
+  clima_comuna: { module: 'clima_comuna', label: 'Ver el clima de mi comuna' },
+  notas: { module: 'notas', label: 'Abrir mi block de notas' },
+  bienestar_complementario: { module: 'bienestar_complementario', to: '/app/inspiracion', label: 'Ir al Centro de Inspiración' },
+};

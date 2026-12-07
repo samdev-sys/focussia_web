@@ -40,6 +40,7 @@ import MonthlyCalendar from './components/MonthlyCalendar';
 import KanbanModule, { KanbanVistaInicial } from './components/kanban/KanbanModule';
 import DelegarModule from './components/DelegarModule';
 import FloatingAssistant from './components/FloatingAssistant';
+import TourPendientesBanner from './components/TourPendientesBanner';
 import HelpChat from './components/HelpChat';
 import { PlanificarModal } from './components/PlanificarModal';
 
@@ -867,6 +868,8 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout, onBackToHub, onShowOnbo
   const [editDelegarText, setEditDelegarText] = useState('');
 
   const [userData, setUserData] = useState({ username: 'Brenda', email: '', avatar_url: '', avatar_index: 0, voz_genero: '' as string });
+  // Nombre real del usuario (backend); evita usar el placeholder 'Brenda' en voz/notificaciones.
+  const [nombreReal, setNombreReal] = useState('');
   const [newAvatarUrl, setNewAvatarUrl] = useState('');
   const [newUsername, setNewUsername] = useState('');
   const objetivoCardRef = useRef<HTMLDivElement>(null);
@@ -1468,10 +1471,12 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout, onBackToHub, onShowOnbo
           avatar_index: avatarIdx,
           voz_genero: config.voz_genero || '',
         });
+        setNombreReal(data.username || '');
         setNewUsername(data.username);
         setNewAvatarUrl(resolvedAvatar);
       } catch (err) {
         console.error('Error fetching user data:', err);
+        setNombreReal('');
       }
     };
     fetchUserData();
@@ -1916,10 +1921,10 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout, onBackToHub, onShowOnbo
           el BLOCK DE NOTAS (inicio de la col 4); avatar anclado al borde derecho */}
       <div className="col-start-4 col-span-2 -mt-6 row-start-1 flex items-center justify-between gap-2 z-20 -ml-18 ">
     <div className="flex items-center gap-2">
-    <span id="tour-cursos-btn" className="contents"><ActionButton label={i18n.t('cursos_2jiy')} color=
-    "bg-gradient-to-r from-[#000000] to-[#3533cd] text-white py-1 px-3 rounded-md text-[9px] sm:text-xs font-semibold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-18 " onClick={() => navigate('/app/cursos')} /></span>
-    <span id="tour-rrss-btn" className="contents"><ActionButton label={i18n.t('rrss')} color="bg-gradient-to-r from-[#000000] to-[#3533cd] text-white py-1 px-3 rounded-md text-[10px] sm:text-xs font-semibold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-18" onClick={handleOpenRrss} /></span>
-    <span id="tour-cuentas-btn" className="contents"><ActionButton label={i18n.t('cuentas_e8n1')} color="bg-gradient-to-r from-[#000000] to-[#3533cd] text-white py-1 px-3 rounded-md text-[10px] sm:text-xs font-semibold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-18" onClick={() => navigate('/app/cuentas')} /></span>
+    <ActionButton id="tour-cursos-btn" label={i18n.t('cursos_2jiy')} color=
+    "bg-gradient-to-r from-[#000000] to-[#3533cd] text-white py-1 px-3 rounded-md text-[9px] sm:text-xs font-semibold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-18 " onClick={() => navigate('/app/cursos')} />
+    <ActionButton id="tour-rrss-btn" label={i18n.t('rrss')} color="bg-gradient-to-r from-[#000000] to-[#3533cd] text-white py-1 px-3 rounded-md text-[10px] sm:text-xs font-semibold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-18" onClick={handleOpenRrss} />
+    <ActionButton id="tour-cuentas-btn" label={i18n.t('cuentas_e8n1')} color="bg-gradient-to-r from-[#000000] to-[#3533cd] text-white py-1 px-3 rounded-md text-[10px] sm:text-xs font-semibold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-18" onClick={() => navigate('/app/cuentas')} />
     </div>
 
     {/* User Menu */}
@@ -2153,29 +2158,26 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout, onBackToHub, onShowOnbo
         <div className="col-start-1 row-start-2 flex flex-col gap-2">
           <div className="bg-white dark:bg-transparent backdrop-blur-md dark:backdrop-blur-none border border-white/20 dark:border-transparent rounded-md p-1 flex flex-col gap-5 w-40 shadow-[0_4px_10px_rgba(0,0,0,0.02)] dark:shadow-none justify-between items-center shrink-0">
     {/* 1. COACHING */}
-    <span id="tour-coaching-btn" className="contents">
     <ActionButton 
+      id="tour-coaching-btn"
       label={i18n.t('coaching_os1m')} 
       color="bg-gradient-to-r from-[#3533cd] to-[#040817] dark:from-[#ec4899] dark:via-[#fb923c] dark:to-[#fde047] dark:!text-[#14050c] text-white py-2 rounded-md text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-full" 
       onClick={() => navigate('/app/coaching')}
     />
-    </span>
     {/* 2. TRIBU (Movido a la segunda posición) */}
-    <span id="tour-tribu-btn" className="contents">
     <ActionButton 
+      id="tour-tribu-btn"
       label={i18n.t('tribu_nyvh')} 
       color="bg-gradient-to-r from-[#3533cd] to-[#040817] dark:from-[#ec4899] dark:via-[#fb923c] dark:to-[#fde047] dark:!text-[#14050c] text-white py-2 rounded-md text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-full" 
       onClick={() => navigate('/app/tribu')}
     />
-    </span>
     {/* 3. GRATITUD (Movido a la tercera posición) */}
-    <span id="tour-gratitud-btn" className="contents">
     <ActionButton 
+      id="tour-gratitud-btn"
       label={i18n.t('gratitud')} 
       color="bg-gradient-to-r from-[#3533cd] to-[#040817] dark:from-[#ec4899] dark:via-[#fb923c] dark:to-[#fde047] dark:!text-[#14050c] text-white py-2 rounded-md text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-full" 
       onClick={() => navigate('/app/gratitud')}
     />
-    </span>
 
 
   </div>
@@ -2418,9 +2420,9 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout, onBackToHub, onShowOnbo
           />
           </div>
           <div className="bg-white dark:bg-transparent backdrop-blur-sm dark:backdrop-blur-none border border-white/20 dark:border-transparent rounded-md p-1 flex flex-col gap-5 w-40 shadow-[0_4px_10px_rgba(0,0,0,0.02)] dark:shadow-none justify-between items-center shrink-0 -ml-22 -mt-12">
-              <span id="tour-suplementos-btn" className="contents"><ActionButton label={i18n.t('suplementos')} color="bg-gradient-to-r from-[#3533cd] to-[#040817] dark:from-[#ec4899] dark:via-[#fb923c] dark:to-[#fde047] dark:!text-[#14050c] text-white py-2 rounded-md text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-full" variant="modern"  onClick={() => navigate('/app/suplementos')} /></span>
-              <span id="tour-cumpleanos-btn" className="contents"><ActionButton label={i18n.t('cumpleanos_n7de')} color="bg-gradient-to-r from-[#3533cd] to-[#040817] dark:from-[#ec4899] dark:via-[#fb923c] dark:to-[#fde047] dark:!text-[#14050c] text-white py-2 rounded-md text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-full"  variant="modern" onClick={() => navigate('/app/cumpleanos')} /></span>
-              <span id="tour-focus-btn" className="contents"><ActionButton label={i18n.t('focus')} color="bg-gradient-to-r from-[#3533cd] to-[#040817] dark:from-[#ec4899] dark:via-[#fb923c] dark:to-[#fde047] dark:!text-[#14050c] text-white py-2 rounded-md text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-full"  variant="modern" onClick={() => navigate('/app/focus')} /></span>
+              <ActionButton id="tour-suplementos-btn" label={i18n.t('suplementos')} color="bg-gradient-to-r from-[#3533cd] to-[#040817] dark:from-[#ec4899] dark:via-[#fb923c] dark:to-[#fde047] dark:!text-[#14050c] text-white py-2 rounded-md text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-full" variant="modern"  onClick={() => navigate('/app/suplementos')} />
+              <ActionButton id="tour-cumpleanos-btn" label={i18n.t('cumpleanos_n7de')} color="bg-gradient-to-r from-[#3533cd] to-[#040817] dark:from-[#ec4899] dark:via-[#fb923c] dark:to-[#fde047] dark:!text-[#14050c] text-white py-2 rounded-md text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-full"  variant="modern" onClick={() => navigate('/app/cumpleanos')} />
+              <ActionButton id="tour-focus-btn" label={i18n.t('focus')} color="bg-gradient-to-r from-[#3533cd] to-[#040817] dark:from-[#ec4899] dark:via-[#fb923c] dark:to-[#fde047] dark:!text-[#14050c] text-white py-2 rounded-md text-[10px] sm:text-xs font-bold tracking-wider uppercase shadow-md transition hover:brightness-110 active:scale-[0.98] w-full"  variant="modern" onClick={() => navigate('/app/focus')} />
           </div>
 
           {/* Bloque Hora de Oro Familiar */}
@@ -4082,6 +4084,9 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout, onBackToHub, onShowOnbo
 
       {/* Monthly Wizard */}
       {/* M�dulos migrados a rutas: /app/mensual, /app/calendario-mensual */}
+
+      {/* Seguimiento de módulos pendientes de la visita guiada (banner + voz) */}
+      <TourPendientesBanner avatarIndex={userData.avatar_index} userName={nombreReal} />
 
       {/* Asistente flotante (Fase 1: chat + voz + mic; no reemplaza CardAyudaIA) */}
       <FloatingAssistant

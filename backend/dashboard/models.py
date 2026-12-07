@@ -2460,3 +2460,23 @@ class UserGoal(models.Model):
 
     def __str__(self):
         return f'{self.period}:{self.title}'
+
+class TourModuleProgress(models.Model):
+    """Doc §19 — seguimiento de módulos tras la visita guiada.
+
+    Un registro por (usuario, módulo). ``visitado`` se marca cuando el
+    usuario entra al módulo desde el enlace de la visita guiada o navegando
+    a su pantalla; la completitud por datos se calcula en tour_modulos.py.
+    """
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='tour_module_progress')
+    module = models.CharField(max_length=50)
+    visitado = models.BooleanField(default=False)
+    visitado_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('user', 'module')
+        ordering = ['module']
+
+    def __str__(self):
+        return f'{self.user_id}:{self.module}'
