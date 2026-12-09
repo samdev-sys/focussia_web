@@ -1531,7 +1531,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout, onBackToHub, onShowOnbo
 
   useEffect(() => {
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 60000); // 1 min
+    const interval = setInterval(fetchNotifications, 120000); // 2 min
     return () => clearInterval(interval);
   }, []);
 

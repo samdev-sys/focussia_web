@@ -37,7 +37,9 @@ if _HAS_SPECTACULAR and _DOCS_PUBLICOS:
     ] + api_patterns
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
+    # La ruta del panel es configurable (ADMIN_URL) para no dejarlo en la ruta
+    # obvia /admin/ frente a escaneos automáticos.
+    path(settings.ADMIN_URL, admin.site.urls),
     # Contrato estable v1 (móvil/web) + compatibilidad con /api/ legado.
     path('api/v1/', include((api_patterns, 'api'), namespace='v1')),
     path('api/', include((api_patterns, 'api'))),

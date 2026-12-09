@@ -391,6 +391,11 @@ SPECTACULAR_SETTINGS = {
     'SERVE_INCLUDE_SCHEMA': False,
 }
 
+# Ruta del panel de administración (sin barra inicial, con barra final).
+ADMIN_URL = os.environ.get('ADMIN_URL', 'admin/').lstrip('/')
+if not ADMIN_URL.endswith('/'):
+    ADMIN_URL += '/'
+
 # Celery
 CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
 
@@ -401,7 +406,7 @@ _redis_url = os.environ.get('REDIS_URL') or os.environ.get('CELERY_BROKER_URL')
 if _redis_url and _redis_url.startswith('redis://'):
     CACHES = {
         'default': {
-            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'BACKEND': 'focusia_api.cache.ResilientRedisCache',
             'LOCATION': _redis_url,
         }
     }
