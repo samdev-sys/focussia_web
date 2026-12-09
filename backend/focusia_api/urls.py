@@ -1,3 +1,5 @@
+import os
+
 from django.contrib import admin
 from django.conf import settings
 from django.urls import path, include, re_path
@@ -24,7 +26,11 @@ api_patterns = [
     path('', include('dashboard.urls')),
 ]
 
-if _HAS_SPECTACULAR:
+# El esquema OpenAPI lista todos los endpoints a cualquiera. Solo se publica en
+# desarrollo, o en producción si se activa a propósito con API_DOCS_PUBLICO=true.
+_DOCS_PUBLICOS = settings.DEBUG or os.environ.get('API_DOCS_PUBLICO', '').lower() == 'true'
+
+if _HAS_SPECTACULAR and _DOCS_PUBLICOS:
     api_patterns = [
         path('schema/', SpectacularAPIView.as_view(), name='schema'),
         path('docs/', SpectacularSwaggerView.as_view(url_name='v1:schema'), name='docs'),
