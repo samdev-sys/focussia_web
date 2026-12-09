@@ -50,8 +50,8 @@ class AuthCacheYPaginacionTests(TestCase):
         with CaptureQueriesContext(connection) as q:
             r = self.client.get('/api/kanban-tasks/')
         self.assertFalse([x for x in q.captured_queries if 'COUNT(' in x['sql']])
-        # Usuario (1) + listado (1) + una consulta de responsable por tarea (3).
-        self.assertEqual(len(q), 5)
+        # Listado (1) + responsables en lote (1); el usuario va por force_authenticate o caché.
+        self.assertLessEqual(len(q), 3)
         self.assertEqual(r.data['count'], 3)
         self.assertEqual(len(r.data['results']), 3)
         self.assertIsNone(r.data['next'])
@@ -68,3 +68,29 @@ class AuthCacheYPaginacionTests(TestCase):
         self.assertEqual(len(r2.data['results']), 5)
         self.assertIsNotNone(r2.data['previous'])
         self.assertEqual(self.client.get('/api/kanban-tasks/?page=9').status_code, 404)
+
+
+class ResponsableKanbanTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(username='resp', password='testpass123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_responsable_en_una_consulta_y_toma_la_mas_reciente(self):
+        from .models import ActionDelegation
+        for i in range(10):
+            KanbanTask.objects.create(user=self.user, titulo=f't{i}', columna='Backlog')
+        ActionDelegation.objects.create(user=self.user, titulo='t1', responsable='Ana')
+        d2 = ActionDelegation.objects.create(user=self.user, titulo='t1', responsable='Luis')
+        ActionDelegation.objects.create(
+            user=self.user, titulo='t2', responsable='Hecho',
+            estado=ActionDelegation.Estado.COMPLETADA)
+        with CaptureQueriesContext(connection) as q:
+            r = self.client.get('/api/kanban-tasks/')
+        por_titulo = {t['titulo']: t['responsable'] for t in r.data['results']}
+        self.assertEqual(por_titulo['t1'], 'Luis')
+        self.assertEqual(por_titulo['t2'], '')
+        self.assertEqual(por_titulo['t0'], '')
+        deleg = [x for x in q.captured_queries if 'actiondelegation' in x['sql']]
+        self.assertEqual(len(deleg), 1)

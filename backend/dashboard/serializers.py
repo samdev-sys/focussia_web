@@ -88,15 +88,37 @@ class KanbanTaskSerializer(serializers.ModelSerializer):
         fields = ['id', 'user', 'titulo', 'descripcion', 'columna', 'fecha_hora', 'assigned_to', 'workspace', 'uuid', 'responsable']
         read_only_fields = ['user']
 
+    def _mapa_responsables(self, obj):
+        """Responsable por (user_id, titulo) para toda la lista, en una consulta.
+
+        Antes se hacía una consulta por tarea. Con `many=True` el padre es un
+        ListSerializer cuya `instance` es la página completa; con una sola
+        tarea el mapa se construye solo para ella.
+        """
+        mapa = self.context.get('_responsables_kanban')
+        if mapa is not None and (obj.user_id, obj.titulo) in mapa.get('_claves', ()):
+            return mapa
+        padre = getattr(self, 'parent', None)
+        tareas = getattr(padre, 'instance', None)
+        if not isinstance(tareas, (list, tuple)):
+            tareas = [obj]
+        claves = {(t.user_id, t.titulo) for t in tareas} | {(obj.user_id, obj.titulo)}
+        mapa = {'_claves': claves}
+        qs = ActionDelegation.objects.filter(
+            user_id__in={c[0] for c in claves},
+            titulo__in={c[1] for c in claves},
+        ).exclude(
+            estado__in=[ActionDelegation.Estado.COMPLETADA, ActionDelegation.Estado.RECUPERADA],
+        ).order_by('-actualizado')
+        for d in qs:
+            # La primera por clave es la más reciente (orden -actualizado).
+            mapa.setdefault((d.user_id, d.titulo), d.responsable or '')
+        self.context['_responsables_kanban'] = mapa
+        return mapa
+
     def get_responsable(self, obj):
         try:
-            deleg = ActionDelegation.objects.filter(
-                user_id=obj.user_id,
-                titulo=obj.titulo,
-            ).exclude(
-                estado__in=[ActionDelegation.Estado.COMPLETADA, ActionDelegation.Estado.RECUPERADA],
-            ).order_by('-actualizado').first()
-            return (deleg.responsable or '') if deleg else ''
+            return self._mapa_responsables(obj).get((obj.user_id, obj.titulo), '')
         except Exception:
             return ''
 
