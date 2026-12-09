@@ -12,9 +12,33 @@ Dos protecciones que no existían:
 """
 
 from django.conf import settings
+from django.core.cache import cache
+from django.db.models.signals import post_delete, post_save
 from rest_framework.authentication import CSRFCheck
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.settings import api_settings
+
+# Segundos que se cachea el usuario cargado desde el token (0 = desactivado).
+# Evita una consulta a la BD en cada petición autenticada. La caché se invalida
+# al guardar o borrar el usuario (cambio de contraseña, cierre de sesiones,
+# desactivación), así que el retraso máximo solo aplica si el backend de caché
+# no se comparte entre procesos (LocMemCache en desarrollo).
+AUTH_USER_CACHE_SECONDS = int(getattr(settings, 'AUTH_USER_CACHE_SECONDS', 15))
+
+
+def _clave_usuario(user_id):
+    return f'auth:user:{user_id}'
+
+
+def _invalidar_usuario(sender, instance, **kwargs):
+    cache.delete(_clave_usuario(instance.pk))
+
+
+post_save.connect(_invalidar_usuario, sender=settings.AUTH_USER_MODEL,
+                  dispatch_uid='auth_user_cache_save')
+post_delete.connect(_invalidar_usuario, sender=settings.AUTH_USER_MODEL,
+                    dispatch_uid='auth_user_cache_delete')
 
 
 def _emitido_antes_del_cierre(user, validated_token) -> bool:
@@ -31,6 +55,21 @@ def _emitido_antes_del_cierre(user, validated_token) -> bool:
 
 
 class CookieJWTAuthentication(JWTAuthentication):
+    def get_user(self, validated_token):
+        if AUTH_USER_CACHE_SECONDS <= 0:
+            return super().get_user(validated_token)
+        user_id = validated_token.get(api_settings.USER_ID_CLAIM)
+        if user_id is None:
+            return super().get_user(validated_token)
+        clave = _clave_usuario(user_id)
+        user = cache.get(clave)
+        if user is None:
+            # super() lanza si el usuario no existe o está inactivo: solo se
+            # cachean usuarios válidos.
+            user = super().get_user(validated_token)
+            cache.set(clave, user, AUTH_USER_CACHE_SECONDS)
+        return user
+
     def _validar_csrf(self, request):
         # En desarrollo local (DEBUG) el frontend puede ir por proxy o directo;
         # relajamos CSRF para evitar bloqueos por cookies cross-origin/port.

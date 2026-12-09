@@ -91,7 +91,7 @@ class KanbanTaskSerializer(serializers.ModelSerializer):
     def get_responsable(self, obj):
         try:
             deleg = ActionDelegation.objects.filter(
-                user=obj.user,
+                user_id=obj.user_id,
                 titulo=obj.titulo,
             ).exclude(
                 estado__in=[ActionDelegation.Estado.COMPLETADA, ActionDelegation.Estado.RECUPERADA],
