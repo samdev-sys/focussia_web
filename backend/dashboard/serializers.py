@@ -373,6 +373,17 @@ class NotificationSerializer(serializers.ModelSerializer):
         read_only_fields = ['created_at']
 
 
+class NotificationListSerializer(NotificationSerializer):
+    """Versión liviana para la campana: omite campos de entrega que el
+    frontend no lee (se consultan una vez por minuto por usuario)."""
+
+    class Meta(NotificationSerializer.Meta):
+        fields = [
+            'id', 'type', 'title', 'message', 'data', 'is_read', 'created_at',
+            'priority', 'channel', 'in_bell',
+        ]
+
+
 class MetaAnualSerializer(serializers.ModelSerializer):
     class Meta:
         model = MetaAnual

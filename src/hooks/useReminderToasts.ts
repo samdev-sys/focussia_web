@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { recordatorioService, RecordatorioData } from '../services/api';
 
-const POLL_INTERVAL = 30000;
+const POLL_INTERVAL = 60000;
 
 export function useReminderToasts() {
   const [activeReminder, setActiveReminder] = useState<RecordatorioData | null>(null);

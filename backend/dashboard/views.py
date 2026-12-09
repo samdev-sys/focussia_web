@@ -2581,6 +2581,12 @@ class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
             cancelled_at__isnull=True,
         )
 
+    def get_serializer_class(self):
+        if self.action == 'list':
+            from dashboard.serializers import NotificationListSerializer
+            return NotificationListSerializer
+        return super().get_serializer_class()
+
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
         # La campana no debe servirse nunca desde caché: si el navegador
